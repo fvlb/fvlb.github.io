@@ -1,8 +1,8 @@
 /**
- * CH32L103 / CH592F WebUSB LED & Button demo client.
+ * WCH WebUSB LED, Button and BMP throughput demo client.
  *
  * Talks to the firmware at:
- *   https://github.com/fiskov/ch32l103_ch592f_web_usb (ch32l103/ + ch592f/)
+ *   https://github.com/fvlb/wch_web_usb_demo
  *
  * Both boards expose the identical protocol below, so this single page
  * works with either one.
@@ -37,11 +37,11 @@ const REQUEST_START_FILE_XFER = 0x0A;
 const BUTTON_ENDPOINT = 1; // EP1 IN, interrupt
 const FILE_ENDPOINT = 2;   // EP2 IN, bulk
 
-// Synthetic BMP layout constants - must match firmware/User/filexfer.c exactly.
+// Dimensions and stride are replaced with the downloaded BMP header values.
 let IMG_WIDTH = 1024;
 let IMG_HEIGHT = 2048;
 const BMP_HEADER_LEN = 54;
-const ROW_SIZE = IMG_WIDTH * 3;
+let ROW_SIZE = IMG_WIDTH * 3;
 
 /** Reproduces the firmware's deterministic byte pattern (filexfer.c) so
  *  every downloaded byte can be verified without a stored reference file. */
@@ -78,6 +78,7 @@ const state = {
   device: null,
   connected: false,
   buttonPollActive: false,
+  downloading: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -140,7 +141,7 @@ function updateButtons() {
   ui.btnLedFull.disabled = !connected;
   ui.debounceMs.disabled = !connected;
   ui.btnSetDebounce.disabled = !connected;
-  ui.btnDownload.disabled = !connected;
+  ui.btnDownload.disabled = !connected || state.downloading;
 }
 
 function renderDeviceInfo(device) {
@@ -316,15 +317,17 @@ async function setDebounceMs(ms) {
   }
 }
 
-/** Downloads the synthetic ~3MB BMP test file over EP2 bulk, verifying
+/** Downloads the self-described BMP test file over EP2 bulk, verifying
  *  every pixel byte and rendering a scaled preview into the canvas. */
 async function downloadAndVerifyFile() {
-  if (!state.device) return;
-  ui.btnDownload.disabled = true;
+  if (!state.device || state.downloading) return;
+  const device = state.device;
+  state.downloading = true;
+  updateButtons();
   ui.downloadProgress.textContent = 'Requesting file size...';
 
   try {
-    const sizeResult = await state.device.controlTransferIn({
+    const sizeResult = await device.controlTransferIn({
       requestType: 'vendor', recipient: 'device',
       request: REQUEST_GET_FILE_SIZE, value: 0, index: 0
     }, 4);
@@ -332,9 +335,10 @@ async function downloadAndVerifyFile() {
       throw new Error(`GET_FILE_SIZE failed: status=${sizeResult.status}`);
     }
     const fileSize = sizeResult.data.getUint32(0, true);
-    log(`File size: ${fileSize} bytes (${(fileSize / 1048576).toFixed(2)} MB)`, 'info');
+    if (fileSize < BMP_HEADER_LEN) throw new Error(`Invalid BMP file size: ${fileSize}`);
+    log(`File size: ${fileSize} bytes (${(fileSize / 1048576).toFixed(2)} MiB)`, 'info');
 
-    const startResult = await state.device.controlTransferOut({
+    const startResult = await device.controlTransferOut({
       requestType: 'vendor', recipient: 'device',
       request: REQUEST_START_FILE_XFER, value: 0, index: 0
     });
@@ -350,14 +354,19 @@ async function downloadAndVerifyFile() {
     // Request a large chunk per transferIn() (not one 64-byte USB packet
     // at a time): each JS-visible transferIn() call has async/IPC
     // overhead far larger than a single ~50us USB transaction, so
-    // requesting 64 bytes at a time caps throughput at ~200 KB/s. A 16KB
+    // requesting 64 bytes at a time caps throughput at ~200 KB/s. A 64 KiB
     // chunk size lets the browser/OS aggregate many bulk transactions per
     // call and approach the device's real bulk-transfer speed.
-    const CHUNK_SIZE = 16384;
+    const CHUNK_SIZE = 65536;
 
     while (received < fileSize) {
-      const result = await state.device.transferIn(FILE_ENDPOINT, CHUNK_SIZE);
+      // A final full-packet payload does not terminate an oversized USB read
+      // without an extra ZLP. The firmware declares its exact size and does
+      // not send that ZLP: request only the bytes still belonging to this file.
+      const requested = Math.min(CHUNK_SIZE, fileSize - received);
+      const result = await device.transferIn(FILE_ENDPOINT, requested);
       if (result.status === 'ok' && result.data && result.data.byteLength > 0) {
+        if (result.data.byteLength > requested) throw new Error('Device returned more data than requested');
         fileBuf.set(new Uint8Array(result.data.buffer, result.data.byteOffset, result.data.byteLength), received);
         received += result.data.byteLength;
         const now = performance.now();
@@ -368,7 +377,7 @@ async function downloadAndVerifyFile() {
           ui.downloadProgress.textContent = `Downloading... ${pct}% (${kbps.toFixed(0)} KB/s)`;
         }
       } else if (result.status === 'stall') {
-        try { await state.device.clearHalt('in', FILE_ENDPOINT); } catch (_) {}
+        try { await device.clearHalt('in', FILE_ENDPOINT); } catch (_) {}
       } else {
         throw new Error(`transferIn failed: status=${result.status}`);
       }
@@ -378,6 +387,9 @@ async function downloadAndVerifyFile() {
     const kbps = (fileSize / 1024) / elapsedSec;
     const mbitps = (kbps * 8) / 1024;
     log(`Downloaded ${fileSize} bytes in ${elapsedSec.toFixed(2)}s (${kbps.toFixed(1)} KB/s, ${mbitps.toFixed(2)} Mbit/s)`, 'ok');
+    ui.downloadProgress.textContent = 'Downloaded 100% — verifying image...';
+    // Let the browser paint completion before verifying a multi-megabyte image.
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     /* detect the image pattern from the first pixel (all channels equal
      * and 0x00/0xFF -> checkerboard, otherwise gradient) */
@@ -389,13 +401,21 @@ async function downloadAndVerifyFile() {
     log(checker ? 'Image pattern: 8x8 checkerboard.' : 'Image pattern: gradient.', 'info');
 
     /* Parse actual dimensions from the BMP header (self-describing) */
-    const bmpWidth = fileBuf[18] | (fileBuf[19] << 8) | (fileBuf[20] << 16) | (fileBuf[21] << 24);
-    const bmpHeight = fileBuf[22] | (fileBuf[23] << 8) | (fileBuf[24] << 16) | (fileBuf[25] << 24);
+    const header = new DataView(fileBuf.buffer, fileBuf.byteOffset, BMP_HEADER_LEN);
+    const bmpWidth = header.getInt32(18, true);
+    const bmpHeight = header.getInt32(22, true);
+    if (bmpWidth < 2 || bmpHeight < 2 || bmpWidth * bmpHeight * 3 + BMP_HEADER_LEN !== fileSize) {
+      throw new Error('Unsupported BMP dimensions or file length');
+    }
     IMG_WIDTH = bmpWidth;
     IMG_HEIGHT = bmpHeight;
+    ROW_SIZE = IMG_WIDTH * 3;
 
     const magicOk = fileBuf[0] === 0x42 && fileBuf[1] === 0x4D;
-    log(magicOk ? 'BMP header signature OK.' : 'BMP header signature MISMATCH!', magicOk ? 'ok' : 'error');
+    if (!magicOk || header.getUint32(2, true) !== fileSize || header.getUint32(10, true) !== BMP_HEADER_LEN) {
+      throw new Error('Invalid BMP header');
+    }
+    log('BMP header signature and file size OK.', 'ok');
 
     let mismatches = 0;
     for (let i = BMP_HEADER_LEN; i < fileSize; i++) {
@@ -410,7 +430,7 @@ async function downloadAndVerifyFile() {
 
     if (mismatches === 0) {
       log(`VERIFICATION OK: all ${fileSize - BMP_HEADER_LEN} pixel bytes match the expected pattern.`, 'ok');
-      ui.downloadProgress.textContent = `Done: ${(fileSize / 1048576).toFixed(2)} MB in ${elapsedSec.toFixed(2)}s (${kbps.toFixed(0)} KB/s) - verification OK`;
+      ui.downloadProgress.textContent = `Done: ${(fileSize / 1048576).toFixed(2)} MiB in ${elapsedSec.toFixed(2)}s (${kbps.toFixed(0)} KB/s) - verification OK`;
     } else {
       log(`VERIFICATION FAILED: ${mismatches} byte mismatches.`, 'error');
       ui.downloadProgress.textContent = `Done, but ${mismatches} byte mismatches found`;
@@ -421,7 +441,8 @@ async function downloadAndVerifyFile() {
     log(`Download error: ${err.message}`, 'error');
     ui.downloadProgress.textContent = `Error: ${err.message}`;
   } finally {
-    ui.btnDownload.disabled = false;
+    state.downloading = false;
+    updateButtons();
   }
 }
 
@@ -430,14 +451,15 @@ async function downloadAndVerifyFile() {
 function renderPreview(fileBuf) {
   const canvas = ui.previewCanvas;
   const ctx = canvas.getContext('2d');
-  const scale = IMG_WIDTH / canvas.width;
+  const scaleX = IMG_WIDTH / canvas.width;
+  const scaleY = IMG_HEIGHT / canvas.height;
   const imageData = ctx.createImageData(canvas.width, canvas.height);
 
   for (let y = 0; y < canvas.height; y++) {
-    const srcRow = Math.floor(y * scale);
+    const srcRow = Math.floor(y * scaleY);
     const bmpRowFromBottom = (IMG_HEIGHT - 1) - srcRow;
     for (let x = 0; x < canvas.width; x++) {
-      const srcCol = Math.floor(x * scale);
+      const srcCol = Math.floor(x * scaleX);
       const srcOffset = BMP_HEADER_LEN + bmpRowFromBottom * ROW_SIZE + srcCol * 3;
       const b = fileBuf[srcOffset];
       const g = fileBuf[srcOffset + 1];
@@ -530,7 +552,7 @@ document.addEventListener('DOMContentLoaded', init);
 
 /* Show the deployed commit hash in the header */
 (function() {
-  fetch('https://api.github.com/repos/fiskov/fiskov.github.io/commits/master')
+  fetch('https://api.github.com/repos/fvlb/fvlb.github.io/commits/main')
     .then(r => r.json())
     .then(d => {
       const el = document.getElementById('commit-hash');
