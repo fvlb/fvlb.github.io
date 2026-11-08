@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2c3e50">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Обмен с инклинометром (web)</title>
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+<link rel="manifest" href="manifest.json">
+</head>
+<body>
+
+<header id="hdr">
+  <h1>Обмен с инклинометром <span class="dim">(web-версия)</span></h1>
+</header>
+
+<div id="mockPanel" class="panel collapsible">
+  <div class="panel-title" id="mockToggle">▸ Мок-устройство (симулятор прибора)</div>
+  <div class="mock-body" id="mockBody">
+    <label>Режим:
+      <select id="mockMode">
+        <option value="screen">Экран (текст)</option>
+        <option value="data">Передача данных</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="mockAuto" checked> Автоповорот</label>
+    <label>Шум: <input type="range" id="mockNoise" min="0" max="50" value="2"> <span id="mockNoiseVal">2</span></label>
+    <label>Азимут наклона: <input type="range" id="mockA0" min="0" max="359" value="0"> <span id="mockA0Val">0</span>°</label>
+    <label>Наклон ствола: <input type="range" id="mockIncl" min="0" max="30" value="0"> <span id="mockInclVal">0</span>°</label>
+    <label>Поворот корпуса (PCB): <input type="range" id="mockRoll" min="0" max="359" value="0"> <span id="mockRollVal">0</span>°</label>
+    <button id="btnAutoFill" title="Заполнить таблицу измерениями мок-устройства">Автозаполнение таблицы</button>
+  </div>
+</div>
+
+<div id="main">
+
+  <!-- ============ LEFT: live values ============ -->
+  <section id="left">
+    <div class="panel">
+      <div class="caption">Значения компаса</div>
+      <div class="bigrow" id="pnlComp">
+        <div class="bigcell"><span id="lvMagX">-00000</span></div>
+        <div class="bigcell"><span id="lvMagY">-00000</span></div>
+        <div class="bigcell"><span id="lvMagZ">-00000</span></div>
+      </div>
+      <div class="caption">Значения акселерометра</div>
+      <div class="bigrow" id="pnlAcc">
+        <div class="bigcell"><span id="lvAccX">-00000</span></div>
+        <div class="bigcell"><span id="lvAccY">-00000</span></div>
+        <div class="bigcell"><span id="lvAccZ">-00000</span></div>
+      </div>
+      <div class="caption">Наклон ствола, азимут наклона (с прибора), поворот корпуса (PCB)</div>
+      <div class="bigrow" id="pnlRot">
+        <div class="bigcell"><span id="lvPitch">0.00</span></div>
+        <div class="bigcell"><span id="lvAz">0.0</span></div>
+        <div class="bigcell"><span id="lvRoll">0.0</span></div>
+      </div>
+      <div class="caption">Отклонение (компас, акселерометр)</div>
+      <div class="devrow">
+        <div class="dev" id="devC"><span id="devCTxt"> 0   0   0 </span></div>
+        <div class="dev" id="devA"><span id="devATxt"> 0   0   0 </span></div>
+      </div>
+      <div class="caption">Показания блока управления</div>
+      <div class="disp">
+        <div class="displine" id="disp1">Подключите блок </div>
+        <div class="displine" id="disp2">  инклинометра  </div>
+      </div>
+    </div>
+
+    <div class="panel" id="grpExport">
+      <div class="caption">Экспорт</div>
+      <div class="btnrow">
+        <button id="btnRecord">Записать [Esc]</button>
+        <button id="btnStepBack">Шаг назад [~]</button>
+        <button id="btnSetPos">Указать место</button>
+      </div>
+      <div class="btnrow">
+        <button id="btnZero">Установка нуля</button>
+        <button id="btnDataMode">Режим передачи</button>
+        <button id="btnHelp">Справка...</button>
+      </div>
+    </div>
+
+    <div class="panel" id="grpConn">
+      <div class="connrow">
+        <label>Порт
+          <select id="portSel"></select>
+        </label>
+        <select id="baudSel">
+          <option>9600</option>
+          <option>19200</option>
+          <option selected>38400</option>
+          <option>115200</option>
+          <option>230400</option>
+        </select>
+        <button id="btnConnect">Подключить</button>
+        <label class="chk"><input type="checkbox" id="chkReconnect" checked> Автоподключение</label>
+        <label class="chk"><input type="checkbox" id="chkWake" checked title="Экран телефона не гаснет во время работы"> Экран не гасить</label>
+        <span id="rxLed" class="led"></span>
+        <span id="lblRx">0</span>
+        <span id="lblExportFlash">Экспорт</span>
+      </div>
+    </div>
+
+    <div class="panel" id="pnlTabs">
+      <div class="tabs" id="tabsLeft">
+        <div class="tab active" data-tab="tabTx">Передача</div>
+        <div class="tab" data-tab="tabAvg">Усреднение</div>
+        <div class="tab" data-tab="tabCoef">Коэффициенты</div>
+      </div>
+
+      <div class="tabpage active" id="tabTx">
+        <div class="hexline" id="lblCmd"></div>
+        <div class="logwrap">
+          <table id="logGrid">
+            <thead><tr><th>Time</th><th>Message</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="btnrow">
+          <label class="chk"><input type="checkbox" id="chkLogRx"> Записывать приём</label>
+          <label class="chk"><input type="checkbox" id="chkBadCrc"> bad crc</label>
+          <label class="chk"><input type="checkbox" id="chkLogFile"> Записывать в файл</label>
+          <button id="btnClearLog">Очистить</button>
+          <button id="btnDownloadLog">Скачать out.txt</button>
+        </div>
+      </div>
+
+      <div class="tabpage" id="tabAvg">
+        <label class="chk"><input type="checkbox" id="chkAvg"> Усреднять за 20 значений</label>
+      </div>
+
+      <div class="tabpage" id="tabCoef">
+        <div class="btnrow">
+          <label>1. t = <input type="number" id="spinEcho" value="1234" min="-32768" max="32767"></label>
+          <button id="btnEcho">Отправить t</button>
+        </div>
+        <div class="btnrow">
+          <button id="btnSendCoef">2. Отправить коэф</button>
+          <button id="btnApplyCoef">3. Применить коэф</button>
+          <button id="btnSaveCoef">4. Сохранить коэф</button>
+        </div>
+        <div class="progress"><div id="progCoef"></div></div>
+        <div class="mono" id="lblSendCoef"></div>
+        <div class="btnrow">
+          <span>Статус устройства:</span>
+          <span class="mono">Поле 1: <span id="lblField1">0</span></span>
+          <span class="mono">Поле 2: <span id="lblField2">0</span></span>
+          <span class="mono">res: <span id="lblRes">0</span></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ RIGHT: tables ============ -->
+  <section id="right">
+    <div class="panel">
+      <div class="btnrow">
+        <button id="btnClearTable">Очистить</button>
+        <button id="btnExportXls">Экспорт...</button>
+        <button id="btnRecalc">Пересчитать</button>
+        <button id="btnImportXls">Импорт...</button>
+        <label class="chk"><input type="checkbox" id="chkInclAngle"> Наклон углами</label>
+        <span id="lblStatusCoef" class="status">—</span>
+      </div>
+      <div class="tabs" id="tabsTable">
+        <div class="tab active" data-tab="tabValues">Значения</div>
+        <div class="tab" data-tab="tabCoefs">Коэффициенты</div>
+      </div>
+      <div class="tabpage active gridwrap" id="tabValues">
+        <table id="gridValues"></table>
+      </div>
+      <div class="tabpage gridwrap" id="tabCoefs">
+        <table id="gridCoefs"></table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<input type="file" id="fileXls" accept=".xls,.xlsx" style="display:none">
+
+<div id="actionbar">
+  <button id="btnRecordM" class="ab-main">Записать точку</button>
+  <button id="btnStepBackM">Шаг назад</button>
+  <button id="btnSetPosM">Место</button>
+</div>
+
+<footer class="dim">
+  Web Serial API (Chrome/Edge) + WebAssembly (калибровочный расчёт, порт uCalcIncl.pas).
+  Excel — SheetJS. Мок-устройство эмулирует протокол прошивки (25 байт + CRLF, CRC8).
+  Геометрия: магнитометр и акселерометр — на одной плате, жёстко закреплённой в трубе;
+  поворот корпуса (крен) вращает оба датчика на одинаковый угол.
+</footer>
+
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="js/calc-wasm.js"></script>
+<script src="js/protocol.js"></script>
+<script src="js/avg.js"></script>
+<script src="js/colors.js"></script>
+<script src="js/mockdevice.js"></script>
+<script src="js/serial.js"></script>
+<script src="js/ble.js"></script>
+<script src="js/xlsio.js"></script>
+<script src="js/calc.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

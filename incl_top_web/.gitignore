@@ -1,0 +1,10 @@
+# dependencies
+tests/node_modules/
+
+# runtime artifacts
+out.txt
+*.log
+
+# OS noise
+Thumbs.db
+.DS_Store
