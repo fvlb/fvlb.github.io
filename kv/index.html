@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>П-44Т · квартира</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f2eb;color:#243833;font:16px/1.45 system-ui}main{max-width:1250px;margin:auto;padding:20px}h1{font:2rem Georgia;margin:.2em 0}header,nav,.options{display:flex;flex-wrap:wrap;gap:8px;align-items:center}header{justify-content:space-between}button,select{font:inherit;border:1px solid #aeb9af;background:white;border-radius:8px;padding:7px 12px;color:inherit}button[aria-pressed=true]{background:#284e44;color:white}canvas{width:100%;height:64vh;min-height:320px;display:block;background:#faf9f4;border-radius:14px;touch-action:none;cursor:grab}p{margin:.5em 0}small{color:#53665f}.options{margin:12px 0}.card{background:white;border-radius:12px;padding:14px 18px;margin-top:12px}label{display:inline-flex;align-items:center;gap:5px}
+</style>
+<main><header><div><small>ПАНЕЛЬНЫЙ ДОМ / П-44Т</small><h1>Одна комната, два сценария</h1></div><nav id="modes" aria-label="Вид"></nav></header>
+<div class="options"><label>Расстановка <select id="variant"><option>Спальня и рабочее место</option><option>Гостиная с диваном-кроватью</option></select></label><label><input id="furn" type="checkbox" checked>Мебель</label><label><input id="walls" type="checkbox">Высокие стены</label><button id="minus" aria-label="Уменьшить">−</button><button id="plus" aria-label="Увеличить">+</button><button id="reset">Сброс вида</button></div>
+<p><a href="interior.html"><b>Войти внутрь →</b> Кухня, санузел и жилая комната с уровня глаз</a></p>
+<div class="options"><label>Показать <select id="focus"><option>Всю квартиру</option><option>Кухню</option><option>Санузел</option></select></label><label>Непрозрачность стен <input id="opacity" type="range" min="10" max="100" value="48"></label><label><input id="texture" type="checkbox" checked>Фактуры</label><label><input id="sun" type="checkbox" checked>Южное солнце</label><label>Время (МСК) <input id="hour" type="range" min="9" max="18" step=".5" value="12"><output id="clock"></output></label></div>
+<label>Москва · сезон <select id="season"><option>21 марта</option><option>21 июня</option><option>21 декабря</option></select></label>
+<canvas id="scene" aria-label="Интерактивная модель квартиры"></canvas>
+<small>В 3D тяните вбок для поворота, вверх и вниз для наклона. Колесо и кнопки −/+ меняют масштаб. На плане перетаскивание сдвигает вид.</small>
+<section class="card"><strong id="heading"></strong><p id="description"></p><p>Для одного жильца я бы выбрал постоянную кровать: её не придётся складывать утром, а у окна остаётся отдельное место для работы. Если часто приходят гости, переключитесь на вариант с диваном.</p><p>Кухня: светлые матовые фасады вдоль правой стены, круглый стол на двоих у окна со смещением влево. Санузел и двери сохраняются на своих местах. Для лоджии — складная мебель, чтобы выход оставался свободным.</p>
+<p><b>Кухня.</b> От окна по правой стене: холодильник, мойка, рабочая поверхность и варочная панель. Стол Ø75 см оставляет подоконник и радиатор свободными. <b>Санузел.</b> Ванна 150 × 70 см вдоль нижней стены, унитаз у верхней, справа — компактная раковина и узкая стиральная машина. Короб в правом верхнем углу сохранён. Это предложение по расстановке: перед подбором моделей нужны привязки стояка, слива и подводки воды.</p>
+<p><b>Из каталогов:</b> <a href="https://cersanit.ru/catalog/3d-be/akrilovye-vanny/pryamougolnye/akrilovaya-vanna-lorena-150/">ванна Cersanit LORENA 150 × 70</a> соответствует габариту на плане. <a href="https://www.ikea.com/us/en/p/gunde-gunde-table-and-2-folding-chairs-folding-black-black-s09564599/">IKEA GUNDE, складной стол 67 × 67 и два стула</a> — компактная альтернатива круглому столу: второй стул можно убрать до прихода гостя. Ссылки — для сравнения размеров и вида, наличие не проверено.</p>
+<small>Свет рассчитан приблизительно для южного кухонного окна в Москве. Время московское. Деревья двора находятся примерно в 30 м; высота крон относительно окна шестого этажа неизвестна, поэтому тень от них не моделируется. В санузле окна нет.</small></section></main>
+<script src="sun.js"></script>
+<script>
+const $=id=>document.getElementById(id),cv=$('scene'),ctx=cv.getContext('2d'),img=new Image();
+let mode=0,angle=-.42,tilt=.87,zoom=1,dx=0,dy=0,W,H,S,faces=[];
+const modes=['3D','План','Чертёж'];
+modes.forEach((v,i)=>{let b=document.createElement('button');b.textContent=v;b.onclick=()=>{mode=i;home()};$('modes').append(b)});
+const floors=[
+ [[74,202],[520,202],[520,921],[74,921]],
+ [[538,159],[962,159],[962,435],[538,435]],
+ [[538,563],[604,563],[604,448],[719,448],[719,740],[962,740],[962,921],[538,921]],
+ [[727,443],[948,443],[948,732],[727,732]],
+ [[24,38],[206,38],[482,99],[482,162],[74,162],[74,126],[24,126]]];
+// End points follow the clear openings on the measured drawing.
+const wallRuns=[[74,202,74,921],[74,921,520,921],[520,202,520,643],[520,758,520,921],[74,202,179,202],[428,202,520,202],[538,159,538,435],[538,159,681,159],[885,159,962,159],[962,159,962,921],[538,435,612,435],[715,435,962,435],[722,443,722,543],[722,632,722,736],[722,736,952,736],[538,448,593,448],[593,448,593,557],[538,557,593,557],[538,921,792,921],[919,921,962,921],[24,38,24,126],[24,126,74,126],[74,126,74,162],[482,99,482,162]];
+const windows=[[280,202,428,202],[681,159,885,159],[24,38,206,38],[206,38,482,99]];
+const doors=[[179,202,258,258],[612,445,695,503],[722,543,672,616],[535,758,600,663],[919,930,848,982]];
+const palette=['#e1c59f','#e8ddc8','#dad4c3','#c1d4ce','#d7d9c6'];
+function project(x,y,z){let center=[[510,495],[751,297],[840,588]][$('focus').selectedIndex];x-=center[0];y-=center[1];if(mode)return [W/2+dx+x*S,H/2+dy+y*S];let u=x*Math.cos(angle)-y*Math.sin(angle),v=x*Math.sin(angle)+y*Math.cos(angle);return [W/2+S*u,H/2+S*(v*Math.sin(tilt)-(z-70)*Math.cos(tilt))]}
+let alpha=1;
+function face(points,color,layer=0){let depth=0;for(let [x,y,z] of points)depth+=mode?z:(x*Math.sin(angle)+y*Math.cos(angle))*Math.cos(tilt)+z*Math.sin(tilt);
+faces.push({p:points.map(p=>project(...p)),color,alpha,d:layer+depth/points.length})}
+function prism(poly,z,h,c){face(poly.map(([x,y])=>[x,y,h]),c);if(!mode)poly.forEach(([x,y],i)=>{let [a,b]=poly[(i+1)%poly.length];face([[x,y,z],[a,b,z],[a,b,h],[x,y,h]],c)})}
+function box(x,y,w,d,h,c){prism([[x,y],[x+w,y],[x+w,y+d],[x,y+d]],0,h,c)}
+function beam([x,y,a,b],z,h,c,w=6){let n=Math.hypot(a-x,b-y),u=(y-b)*w/n,v=(a-x)*w/n;prism([[x+u,y+v],[a+u,b+v],[a-u,b-v],[x-u,y-v]],z,h,c)}
+function oval(x,y,rx,ry,z,c){face(Array.from({length:32},(_,i)=>[x+rx*Math.cos(i*Math.PI/16),y+ry*Math.sin(i*Math.PI/16),z]),c)}
+function furniture(){let oak='#ba936b',sage='#88a599',linen='#f1e7d6';
+box(878,159,78,78,238,'#bbc7bd');box(878,237,78,194,116,oak);box(877,237,81,194,120,'#e1d8c6');box(885,245,61,51,122,'#a4b9b5');oval(917,270,23,17,124,'#778f8d');box(935,267,13,5,131,'#dadecf');box(885,363,61,57,122,'#424b48');
+for(let x of [900,930])for(let y of [378,403])oval(x,y,10,10,124,'#747f79');
+box(906,444,42,81,210,'#c7c7bc');box(742,642,195,90,73,'#f8f6e8');oval(839,687,85,34,75,'#bad6d3');oval(904,687,4,4,76,'#798f89');
+box(757,447,52,20,96,'#e6e9e1');oval(783,498,27,40,56,'#f8faf2');oval(783,501,18,26,58,'#bcd0cb');
+box(887,532,60,78,110,'#dfdfd6');face([[886,545,25],[886,594,25],[886,594,80],[886,545,80]],'#819597');box(883,532,65,78,116,'#e6ddc9');oval(913,570,23,28,118,'#a8c9c7');box(932,567,13,5,124,'#c2cac2');
+let round=Array.from({length:24},(_,i)=>[673+48*Math.cos(i*Math.PI/12),267+48*Math.sin(i*Math.PI/12)]);prism(round,88,96,oak);
+box(649,185,48,36,55,sage);box(649,312,48,36,55,sage);
+box(546,837,165,77,230,oak);
+// Both layouts keep the route between the living-room and loggia doors clear.
+box(341,215,163,75,97,oak);box(401,301,52,48,57,sage);
+if(!$('variant').selectedIndex){box(85,645,260,208,65,linen);box(91,657,52,80,74,'#fff9ec');box(91,750,52,80,74,'#fff9ec');box(254,645,91,208,69,sage);box(84,364,78,215,220,oak)}
+else{box(86,552,112,268,60,sage);box(86,552,28,268,110,sage);box(114,552,84,20,80,sage);box(114,800,84,20,80,sage);box(244,637,73,102,54,oak);box(461,394,53,196,68,oak);box(267,842,236,73,218,oak)}}
+function draw(){let r=cv.getBoundingClientRect(),dpi=devicePixelRatio||1;W=r.width;H=r.height;cv.width=W*dpi;cv.height=H*dpi;ctx.scale(dpi,dpi);S=zoom*Math.min(W/(mode?1050:1390),H/(mode?1010:1200));faces=[];
+S*=[1,2.4,3][$('focus').selectedIndex];if(mode===2&&img.naturalWidth){let [x,y]=project(0,0,0);ctx.drawImage(img,x,y,img.naturalWidth*S,img.naturalHeight*S)}
+if(mode!==2){floors.forEach((p,i)=>face(p.map(([x,y])=>[x,y,0]),palette[i],-10000));
+if($('texture').checked){for(let [x,y,w,h,step,c] of [[538,159,424,276,65,'#ded4c0'],[727,443,221,289,39,'#b6cac3'],[74,202,446,719,21,'#d7ba94']]){for(let a=x,i=0;a<x+w;a+=step,i++){for(let b=y-(step===21?(i%3)*49:0),j=0;b<y+h;b+=step===21?147:step,j++){let top=Math.max(y,b),end=Math.min(y+h,b+(step===21?147:step));face([[a,top,0],[Math.min(a+step,w+x),top,0],[Math.min(a+step,w+x),end,0],[a,end,0]],(i+j)%3?c:step===21?'#e4c9a5':step===39?'#c6d6cf':'#e9dfcf',-9000)}}}}
+const light=courtyardSun($('season').selectedIndex,+$('hour').value);
+if($('sun').checked&&light.up>0&&light.south>0){
+// Clip the projected window to the kitchen footprint before rendering objects.
+let poly=[[682,117],[884,117],[884,309],[682,309]].map(([x,h])=>[x+h*light.east/light.up,159+h*light.south/light.up]);
+for(let [axis,edge,sign] of [[0,538,1],[0,962,-1],[1,435,-1]]){let out=[];poly.forEach((b,i)=>{let a=poly[(i+poly.length-1)%poly.length],ina=(a[axis]-edge)*sign>=0,inb=(b[axis]-edge)*sign>=0;if(ina!==inb){let u=(edge-a[axis])/(b[axis]-a[axis]);out.push(a.map((v,j)=>v+u*(b[j]-v)))}if(inb)out.push(b)});poly=out}
+if(poly.length)face(poly.map(([x,y])=>[x,y,1]),'#fff3bd',-8000)}
+let high=$('walls').checked;alpha=+$('opacity').value/100;wallRuns.forEach(e=>beam(e,0,high?341:42,'#ccc9bb'));
+windows.forEach(e=>{beam(e,0,high?117:19,'#ccc9bb');beam(e,high?117:19,high?310:50,'#acd7db',3)});
+alpha=1;doors.forEach(e=>beam(e,0,mode?4:26,'#bc9969',2))}
+if($('furn').checked)furniture();
+faces.sort((a,b)=>a.d-b.d);for(let f of faces){ctx.globalAlpha=f.alpha;ctx.beginPath();f.p.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();ctx.fillStyle=f.color;ctx.fill();ctx.strokeStyle='#38483c44';ctx.lineWidth=.8;ctx.stroke()}ctx.globalAlpha=1;
+$('clock').value=Math.floor($('hour').value)+((+$('hour').value%1)?':30':':00');
+if(mode===1){ctx.fillStyle='#283c34';ctx.font=`bold ${Math.max(10,18*S)}px system-ui`;for(let [x,y,t] of [[225,480,'4 · Комната'],[715,370,'3 · Кухня'],[760,609,'2 · Санузел'],[732,816,'1 · Прихожая'],[182,117,'5 · Лоджия']])ctx.fillText(t,...project(x,y,0))}
+[...$('modes').children].forEach((b,i)=>b.setAttribute('aria-pressed',mode===i));$('walls').disabled=!!mode;
+let alt=$('variant').selectedIndex;$('heading').textContent=alt?'Гостиная днём, спальня ночью':'Постоянная кровать и стол у окна';
+$('description').textContent=alt?'Диван вдоль левой стены оставляет середину комнаты свободной днём. Столик лучше взять лёгкий: перед раскладыванием его придётся сдвигать. Шкаф занимает нижнюю стену.':'Кровать 160 × 200 см стоит изголовьем к левой стене, в дальней от лоджии части комнаты. Стол справа от балконной двери получает дневной свет. Для отделки — светлый дуб, тёплый белый и шалфейный текстиль; у кровати — бра, на столе — отдельная лампа.'}
+function home(){angle=-.42;tilt=.87;zoom=1;dx=dy=0;draw()}
+function scale(f){zoom=Math.max(.55,Math.min(3,zoom*f));draw()}
+$('plus').onclick=()=>scale(1.15);$('minus').onclick=()=>scale(1/1.15);$('reset').onclick=home;
+for(let id of ['variant','walls','furn','season'])$(id).onchange=draw;
+$('focus').onchange=home;for(let id of ['opacity','hour','sun','texture'])$(id).oninput=draw;
+cv.onwheel=e=>{e.preventDefault();scale(e.deltaY<0?1.08:1/1.08)};
+let drag;cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY]};cv.onpointermove=e=>{if(!drag)return;let x=e.clientX-drag[0],y=e.clientY-drag[1];if(mode){dx+=x;dy+=y}else{angle+=x*.009;tilt=Math.min(1.5,Math.max(.24,tilt+y*.007))}drag=[e.clientX,e.clientY];draw()};cv.onlostpointercapture=()=>drag=null;
+img.onload=draw;img.src='kv_scheme.jpg';new ResizeObserver(draw).observe(cv);draw();
+</script></html>

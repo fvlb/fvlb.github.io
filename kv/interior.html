@@ -1,0 +1,12 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>П-44Т · Внутри квартиры</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#253831;background:#f4f2eb;font:16px/1.5 system-ui}main{max-width:1300px;margin:auto;padding:16px}header,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}a{color:#365548}button,select{font:inherit;background:white;border:1px solid #bdc5bb;border-radius:8px;padding:6px 12px;color:inherit}canvas{width:100%;height:70vh;display:block;margin:12px 0;border-radius:12px;touch-action:none;cursor:grab}h1{font:1.75rem Georgia;margin:.4em 0}#error{color:#933}button:active{background:#d6e0d4}
+</style><main><header><h1>Внутри квартиры</h1><a href="./index.html">← Общий план</a></header>
+<nav><label>Помещение <select id="room"><option>Кухня</option><option>Санузел</option><option>Жилая комната</option></select></label><button id="reset">Исходная точка</button><span>Высота глаз — 1,62 м</span></nav>
+<label>Москва <select id="season"><option>21 марта</option><option>21 июня</option><option>21 декабря</option></select></label>
+<label>Время (МСК) <input id="hour" type="range" min="9" max="18" value="13"> <output id="clock"></output></label>
+<p id="error" hidden>Для объёмного вида требуется WebGL. Можно вернуться на общий план.</p><canvas id="view" tabindex="0" aria-label="Панорама комнаты"></canvas>
+<footer><button id="forward">Шаг вперёд</button><button id="back">Назад</button><small>Потяните изображение для обзора, в том числе вверх на потолок. Для ходьбы — стрелки или WASD.</small></footer>
+<p>Эскиз интерьера по обмерам: кухня и комната — потолок 2,63 м, санузел — 2,50 м. Модели передают форму и масштаб предметов, отделка и освещение предложены для примера.</p></main>
+<script src="three.min.js"></script><script src="sun.js"></script><script src="interior.js"></script></html>
