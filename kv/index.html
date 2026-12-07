@@ -14,7 +14,7 @@
 <section class="card"><strong id="heading"></strong><p id="description"></p><p>Для одного жильца я бы выбрал постоянную кровать: её не придётся складывать утром, а у окна остаётся отдельное место для работы. Если часто приходят гости, переключитесь на вариант с диваном.</p><p>Кухня: светлые матовые фасады вдоль правой стены, круглый стол на двоих у окна со смещением влево. Санузел и двери сохраняются на своих местах. Для лоджии — складная мебель, чтобы выход оставался свободным.</p>
 <p><b>Кухня.</b> От окна по правой стене: холодильник, мойка, рабочая поверхность и варочная панель. Стол Ø75 см оставляет подоконник и радиатор свободными. <b>Санузел.</b> Ванна 150 × 70 см вдоль нижней стены, унитаз у верхней, справа — компактная раковина и узкая стиральная машина. Короб в правом верхнем углу сохранён. Это предложение по расстановке: перед подбором моделей нужны привязки стояка, слива и подводки воды.</p>
 <p><b>Из каталогов:</b> <a href="https://cersanit.ru/catalog/3d-be/akrilovye-vanny/pryamougolnye/akrilovaya-vanna-lorena-150/">ванна Cersanit LORENA 150 × 70</a> соответствует габариту на плане. <a href="https://www.ikea.com/us/en/p/gunde-gunde-table-and-2-folding-chairs-folding-black-black-s09564599/">IKEA GUNDE, складной стол 67 × 67 и два стула</a> — компактная альтернатива круглому столу: второй стул можно убрать до прихода гостя. Ссылки — для сравнения размеров и вида, наличие не проверено.</p>
-<small>Свет рассчитан приблизительно для южного кухонного окна в Москве. Время московское. Деревья двора находятся примерно в 30 м; высота крон относительно окна шестого этажа неизвестна, поэтому тень от них не моделируется. В санузле окна нет.</small></section></main>
+<small>Свет показан для Москвы по московскому времени. В комнату он проходит через остекление лоджии над парапетом 110 см и затем через балконный блок. Остекление лоджии до потолка 263 см. Деревья примерно в 30 м; тень от крон не рассчитана.</small></section></main>
 <script src="sun.js"></script>
 <script>
 const $=id=>document.getElementById(id),cv=$('scene'),ctx=cv.getContext('2d'),img=new Image();
@@ -29,11 +29,51 @@ const floors=[
  [[24,38],[206,38],[482,99],[482,162],[74,162],[74,126],[24,126]]];
 // End points follow the clear openings on the measured drawing.
 const wallRuns=[[74,202,74,921],[74,921,520,921],[520,202,520,643],[520,758,520,921],[74,202,179,202],[428,202,520,202],[538,159,538,435],[538,159,681,159],[885,159,962,159],[962,159,962,921],[538,435,612,435],[715,435,962,435],[722,443,722,543],[722,632,722,736],[722,736,952,736],[538,448,593,448],[593,448,593,557],[538,557,593,557],[538,921,792,921],[919,921,962,921],[24,38,24,126],[24,126,74,126],[74,126,74,162],[482,99,482,162]];
-const windows=[[280,202,428,202],[681,159,885,159],[24,38,206,38],[206,38,482,99]];
+const windows=[[280,202,428,202],[681,159,885,159]];
+const loggiaWindows=loggia.front.slice(1).map((end,i)=>[...loggia.front[i],...end]);
 const doors=[[179,202,258,258],[612,445,695,503],[722,543,672,616],[535,758,600,663],[919,930,848,982]];
 const palette=['#e1c59f','#e8ddc8','#dad4c3','#c1d4ce','#d7d9c6'];
 function project(x,y,z){let center=[[510,495],[751,297],[840,588]][$('focus').selectedIndex];x-=center[0];y-=center[1];if(mode)return [W/2+dx+x*S,H/2+dy+y*S];let u=x*Math.cos(angle)-y*Math.sin(angle),v=x*Math.sin(angle)+y*Math.cos(angle);return [W/2+S*u,H/2+S*(v*Math.sin(tilt)-(z-70)*Math.cos(tilt))]}
 let alpha=1;
+function intersect(subject, boundary){
+  // Convex clipping polygon, counterclockwise in plan coordinates.
+  for(let i=0;i<boundary.length && subject.length;i++){
+    const [x,y]=boundary[i],[u,v]=boundary[(i+1)%boundary.length];
+    const side=([a,b])=>(u-x)*(b-y)-(v-y)*(a-x);
+    const result=[];
+    let prev=subject[subject.length-1],s=side(prev);
+    for(const point of subject){
+      const t=side(point);
+      if((s>=0)!==(t>=0))result.push(prev.map((n,j)=>n+(point[j]-n)*s/(s-t)));
+      if(t>=0)result.push(point);
+      prev=point;s=t;
+    }
+    subject=result;
+  }
+  return subject;
+}
+function sunlight(light){
+  const projectOpening=([x,y,u,v],bottom,top)=>
+    [[x,y,bottom],[u,v,bottom],[u,v,top],[x,y,top]].map(([a,b,h])=>
+      [a+130*h*light.east/light.up,b+130*h*light.south/light.up]);
+  function patchOnFloor(poly,floor,opacity){
+    const clipped=intersect(poly,floor);
+    if(clipped.length<3)return;
+    alpha=opacity;
+    face(clipped.map(([x,y])=>[x,y,1]),'#fff2ad',-8000);
+    alpha=1;
+  }
+  patchOnFloor(projectOpening(windows[1],.90,2.39),floors[1],.48);
+  const inner=[projectOpening(windows[0],.90,2.39),projectOpening([179,202,279,202],.90,2.25)];
+  for(const segment of loggiaWindows){
+    const [x,y,u,v]=segment;
+    if((u-x)*light.south-(v-y)*light.east<=0)continue;
+    const outer=projectOpening(segment,loggia.parapet,loggia.ceiling);
+    patchOnFloor(outer,[...loggia.front,[482,126],[24,126]],.42);
+    patchOnFloor(outer,[[74,126],[482,126],[482,162],[74,162]],.42);
+    for(const opening of inner)patchOnFloor(intersect(outer,opening),floors[0],.32);
+  }
+}
 function face(points,color,layer=0){let depth=0;for(let [x,y,z] of points)depth+=mode?z:(x*Math.sin(angle)+y*Math.cos(angle))*Math.cos(tilt)+z*Math.sin(tilt);
 faces.push({p:points.map(p=>project(...p)),color,alpha,d:layer+depth/points.length})}
 function prism(poly,z,h,c){face(poly.map(([x,y])=>[x,y,h]),c);if(!mode)poly.forEach(([x,y],i)=>{let [a,b]=poly[(i+1)%poly.length];face([[x,y,z],[a,b,z],[a,b,h],[x,y,h]],c)})}
@@ -58,13 +98,14 @@ S*=[1,2.4,3][$('focus').selectedIndex];if(mode===2&&img.naturalWidth){let [x,y]=
 if(mode!==2){floors.forEach((p,i)=>face(p.map(([x,y])=>[x,y,0]),palette[i],-10000));
 if($('texture').checked){for(let [x,y,w,h,step,c] of [[538,159,424,276,65,'#ded4c0'],[727,443,221,289,39,'#b6cac3'],[74,202,446,719,21,'#d7ba94']]){for(let a=x,i=0;a<x+w;a+=step,i++){for(let b=y-(step===21?(i%3)*49:0),j=0;b<y+h;b+=step===21?147:step,j++){let top=Math.max(y,b),end=Math.min(y+h,b+(step===21?147:step));face([[a,top,0],[Math.min(a+step,w+x),top,0],[Math.min(a+step,w+x),end,0],[a,end,0]],(i+j)%3?c:step===21?'#e4c9a5':step===39?'#c6d6cf':'#e9dfcf',-9000)}}}}
 const light=courtyardSun($('season').selectedIndex,+$('hour').value);
-if($('sun').checked&&light.up>0&&light.south>0){
-// Clip the projected window to the kitchen footprint before rendering objects.
-let poly=[[682,117],[884,117],[884,309],[682,309]].map(([x,h])=>[x+h*light.east/light.up,159+h*light.south/light.up]);
-for(let [axis,edge,sign] of [[0,538,1],[0,962,-1],[1,435,-1]]){let out=[];poly.forEach((b,i)=>{let a=poly[(i+poly.length-1)%poly.length],ina=(a[axis]-edge)*sign>=0,inb=(b[axis]-edge)*sign>=0;if(ina!==inb){let u=(edge-a[axis])/(b[axis]-a[axis]);out.push(a.map((v,j)=>v+u*(b[j]-v)))}if(inb)out.push(b)});poly=out}
-if(poly.length)face(poly.map(([x,y])=>[x,y,1]),'#fff3bd',-8000)}
+if($('sun').checked&&light.up>0&&light.south>0)sunlight(light);
 let high=$('walls').checked;alpha=+$('opacity').value/100;wallRuns.forEach(e=>beam(e,0,high?341:42,'#ccc9bb'));
 windows.forEach(e=>{beam(e,0,high?117:19,'#ccc9bb');beam(e,high?117:19,high?310:50,'#acd7db',3)});
+for(const e of loggiaWindows){
+  const scale=high?130:20;
+  beam(e,0,loggia.parapet*scale,'#ccc9bb');
+  beam(e,loggia.parapet*scale,loggia.ceiling*scale,'#acd7db',3);
+}
 alpha=1;doors.forEach(e=>beam(e,0,mode?4:26,'#bc9969',2))}
 if($('furn').checked)furniture();
 faces.sort((a,b)=>a.d-b.d);for(let f of faces){ctx.globalAlpha=f.alpha;ctx.beginPath();f.p.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();ctx.fillStyle=f.color;ctx.fill();ctx.strokeStyle='#38483c44';ctx.lineWidth=.8;ctx.stroke()}ctx.globalAlpha=1;

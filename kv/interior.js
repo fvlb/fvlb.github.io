@@ -132,9 +132,23 @@ function windowWall(left, size, balcony=false) {
   if(balcony){
     sash(start,left,.03,2.25,z,true);sash(start,left,2.25,top,z,false);
     box((start+left)/2,.48,z,.67,.82,.039,enamel);
-    box(width/2,-.03,-.74,width,.06,1.10,grout);
-    box(width/2,.49,-1.23,width,.98,.08,cream);
-    for(let i=0;i<4;i++)sash(i*width/4,(i+1)*width/4,.98,2.5,-1.23,false);
+    const edge=loggia.front.map(([x,y])=>[(x-74)/130,(y-202)/130]);
+    const slab=new THREE.Shape();
+    slab.moveTo(edge[0][0],0);
+    for(const [x,z] of edge)slab.lineTo(x,-z);
+    slab.lineTo(edge[2][0],0);slab.closePath();
+    for(const y of [-.06,loggia.ceiling]){
+      mesh(new THREE.ExtrudeGeometry(slab,{depth:.06,bevelEnabled:false}),cream,0,y,0).rotation.x=-Math.PI/2;
+    }
+    for(let i=1;i<edge.length;i++){
+      const [x,z]=edge[i-1],[u,v]=edge[i],length=Math.hypot(u-x,v-z);
+      const section=new THREE.Group(),first=group.children.length;
+      box(length/2,loggia.parapet/2,0,length,loggia.parapet,.08,cream);
+      for(let j=0;j<2;j++)sash(j*length/2,(j+1)*length/2,loggia.parapet,loggia.ceiling,0,false);
+      section.add(...group.children.slice(first));group.add(section);
+      section.position.set(x,0,z);section.rotation.y=-Math.atan2(v-z,u-x);
+    }
+    for(const [x,z] of [edge[0],edge[2]])box(x,loggia.ceiling/2,z/2,.08,loggia.ceiling,-z,cream);
   }
   box(left+size/2,.887,-.03,size+.10,.036,.36,enamel);
   const rw=size*.74,mid=left+size/2;
@@ -149,7 +163,7 @@ function windowWall(left, size, balcony=false) {
   const bottom=balcony?.08:.96;
   for(const x of [start+.055,end-.055])curtain(x,balcony?.30:.23,bottom,2.49);
   courtyard();
-  const sun=new THREE.DirectionalLight('#fff0cb',2.4);
+  const sun=new THREE.DirectionalLight('#fff0cb',balcony?1.55:2.4);
   daylight=sun;sun.target.position.set(left+size/2,1.4,0);
   sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.normalBias=.012;
   group.add(sun,sun.target);

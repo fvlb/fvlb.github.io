@@ -11,3 +11,4 @@ function courtyardSun(month, hour) {
   const east = -Math.cos(dec)*Math.sin(angle);
   return {up, south, east};
 }
+const loggia = { parapet: 1.10, ceiling: 2.63, front: [[24,38],[206,38],[482,99]] };
