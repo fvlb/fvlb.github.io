@@ -139,7 +139,8 @@ function windowWall(left, size, balcony=false) {
   box(left+size/2,.887,-.03,size+.10,.036,.36,enamel);
   const rw=size*.74,mid=left+size/2;
   box(mid,.49,.103,rw,.53,.083,enamel);
-  for(let x=mid-rw/2+.025;x<mid+rw/2;x+=.048)box(x,.49,.153,.028,.48,.026,enamel);
+  box(mid,.49,.152,rw,.53,.018,enamel);
+  for(let x=mid-rw/2+.025;x<mid+rw/2-.012;x+=.028)box(x,.757,.108,.012,.002,.048,seal);
   for(const y of [.27,.72]){const pipe=cylinder(mid,y,.115,.019,rw+.12,enamel);pipe.rotation.z=Math.PI/2}
   cylinder(mid+rw/2+.045,.14,.115,.014,.28,enamel);
   box(mid+rw/2+.05,.71,.13,.073,.035,.042,steel);
@@ -212,6 +213,9 @@ function bath(){
   cylinder(1.49,1.92,depth-.13,.075,.026,steel);
   block(.86,z,1.50,.70);
   box(1.55,height/2,.32,.32,height,.64,tile);
+  box(1.55,1.30,.646,.285,.48,.014,grout);
+  box(1.55,1.30,.656,.274,.469,.012,tile);
+  box(1.65,1.30,.668,.018,.055,.013,steel);
   box(.43,.64,.15,.37,.36,.15,white);
   bowl(.43,.39,.39,.53,[[.57,.02],[.64,.23],[.96,.38],[1,.42],[.78,.43],[.69,.39],[.42,.25],[0,.25]],white,.85);
   block(.43,.32,.40,.65);
@@ -240,6 +244,11 @@ function kitchen(){
   box(x-.307,1.08,.34,.025,.025,.58,dark);
   box(x-.33,1.28,.53,.035,.28,.025,dark);
   box(x,.45,1.39,.60,.86,1.46,oak);box(x,.90,1.39,.65,.045,1.46,stone);
+  // 15 cm square backsplash between the worktop and the upper cabinets.
+  for(let y=.925;y<1.63;y+=.15)for(let z=.66;z<depth-.04;z+=.15){
+    const h=Math.min(.15,1.63-y),d=Math.min(.15,depth-.04-z);
+    box(width-.046,y+h/2,z+d/2,.013,h-.003,d-.003,enamel);
+  }
   for(const z of [.9,1.39,1.88]){
     box(x-.307,.46,z,.024,.76,.47,sage);box(x-.332,.77,z,.036,.021,.15,steel);
     box(x+.09,1.99,z,.38,.72,.47,cream);
