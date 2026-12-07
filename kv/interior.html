@@ -8,7 +8,8 @@
 <label>Время (МСК) <input id="hour" type="range" min="9" max="18" value="13"> <output id="clock"></output></label>
 <p id="error" hidden>Для объёмного вида требуется WebGL. Можно вернуться на общий план.</p><canvas id="view" tabindex="0" aria-label="Панорама комнаты"></canvas>
 <footer><button id="forward">Шаг вперёд</button><button id="back">Назад</button><small>Потяните изображение для обзора, в том числе вверх на потолок. Для ходьбы — стрелки или WASD.</small></footer>
-<p><button id="windowView">Посмотреть на окно</button> <button id="snapshot">Сохранить кадр PNG</button></p>
+<p><button id="windowView">Посмотреть на окно</button> <button id="trace">Трассировка кадра</button> <button id="snapshot">Сохранить кадр PNG</button> <output id="quality"></output></p>
+<small>Трассировка постепенно уточняет тени, отражения и свет от соседних поверхностей. Подождите, пока уменьшится зерно. Движение камеры возвращает быстрый вид.</small>
 <small>За окном — условный московский двор: деревья показаны на расстоянии около 30 м. Высота деревьев, рисунок рам и модель радиатора иллюстративные.</small>
 <details><summary>Посмотреть фотографии квартир-аналогов</summary>
 <p><a href="https://remmont.ru/photos/dir_212/b-kvartira-moskovskiy-4.jpg">Балконный блок до отделки</a> и <a href="https://remmont.ru/photos/dir_212/img_4568_1mgp.jpg">радиатор под окном кухни</a> — из <a href="https://remmont.ru/work/212-remont-kvartiry-40m2-p44tk.htm">ремонта П-44Т/К на ул. Никитина</a>. В комнате дверь слева, окно справа, как на вашем плане. Кухня у аналога с ломаной наружной стеной; в модели оставлено прямое окно по обмерам.</p>

@@ -75,6 +75,12 @@ function cylinder(x,y,z,r,h,m) {
 function block(x,z,w,d) { obstacles.push([x-w/2,z-d/2,x+w/2,z+d/2]); }
 function light(x,y,z,intensity,color) {
   const lamp = new THREE.PointLight(color,intensity,9);
+  lamp.castShadow=true;
+  lamp.shadow.mapSize.set(512,512);
+  lamp.shadow.camera.near=.04;
+  lamp.shadow.camera.far=9;
+  lamp.shadow.bias=-.0002;
+  lamp.shadow.normalBias=.008;
   lamp.position.set(x,y,z); group.add(lamp);
 }
 const pane = new THREE.MeshPhysicalMaterial({
@@ -300,7 +306,66 @@ const rooms=[
   {size:[1.71,2.22,2.50],start:[.19,.98],look:[1.19,.80,1.75],build:bath},
   {size:[3.43,5.53,2.63],start:[3.18,3.92],look:[1.24,.96,2.76],build:living}
 ];
-function render(){camera.rotation.set(pitch,yaw,0,'YXZ');renderer.render(scene,camera)}
+let tracer,sky,traceLibrary,traceFrame=0,tracing=false,traceVersion=0;
+const traceButton=document.querySelector('#trace'),quality=document.querySelector('#quality');
+function stopTrace(){
+  tracing=false;traceVersion++;cancelAnimationFrame(traceFrame);
+  traceButton.textContent='Трассировка кадра';quality.value='';
+}
+function render(){
+  if(tracing)stopTrace();
+  camera.rotation.set(pitch,yaw,0,'YXZ');renderer.render(scene,camera);
+}
+function loadTracer(){
+  if(!traceLibrary)traceLibrary=new Promise((resolve,reject)=>{
+    const script=document.createElement('script');script.src='tracer.min.js';
+    script.onload=resolve;script.onerror=()=>{traceLibrary=null;reject(Error('Не удалось загрузить модуль трассировки'))};
+    document.head.append(script);
+  });
+  return traceLibrary;
+}
+traceButton.onclick=async()=>{
+  if(tracing){render();return}
+  if(!renderer.capabilities.isWebGL2 || !renderer.extensions.has('EXT_color_buffer_float')){
+    quality.value='Для трассировки нужен WebGL 2 с поддержкой float. Быстрый вид доступен.';return;
+  }
+  tracing=true;
+  const version=++traceVersion;
+  traceButton.textContent='Вернуться к прогулке';quality.value='Подготовка кадра…';
+  const failed=error=>{console.error(error);render();quality.value='Не удалось рассчитать кадр на этом устройстве.'};
+  try{
+    await loadTracer();
+    if(version!==traceVersion)return;
+    if(!tracer){
+      tracer=new ApartmentTracing.WebGLPathTracer(renderer);
+      tracer.textureSize.set(512,512);tracer.tiles.set(3,3);
+      tracer.bounces=4;tracer.minSamples=1;tracer.fadeDuration=0;tracer.renderDelay=0;
+      sky=new ApartmentTracing.GradientEquirectTexture(64);
+      sky.topColor.set('#c8e3ff');sky.bottomColor.set('#b5ae98');sky.update();
+    }
+    tracer.renderScale=Math.min(1,960/(canvas.clientWidth*renderer.getPixelRatio()));
+    const environment=scene.environment;
+    // Sample the diffuser as a luminous disk-sized area rather than a point.
+    const ceilingLamp=group.children.find(object=>object.isPointLight);
+    const area=new THREE.RectAreaLight(ceilingLamp.color,ceilingLamp.intensity/(.3*.3),.3,.3);
+    area.position.copy(ceilingLamp.position);area.rotation.x=-Math.PI/2;
+    group.add(area);ceilingLamp.visible=false;
+    scene.environment=sky;
+    try{tracer.setScene(scene,camera)}finally{
+      scene.environment=environment;group.remove(area);ceilingLamp.visible=true;
+    }
+    function sample(){
+      if(version!==traceVersion)return;
+      try{
+        tracer.renderSample();
+        const samples=Math.floor(tracer.samples);
+        quality.value=`${samples} / 64 выборок`;
+        if(samples<64)traceFrame=requestAnimationFrame(sample);
+      }catch(error){failed(error)}
+    }
+    sample();
+  }catch(error){failed(error)}
+};
 function updateSun(){
   const hour=Number(document.querySelector('#hour').value);
   document.querySelector('#clock').value=hour+':00';
@@ -352,7 +417,8 @@ document.querySelector('#windowView').onclick=()=>{
   yaw=camera.rotation.y;pitch=camera.rotation.x;render();
 };
 document.querySelector('#snapshot').onclick=()=>{
-  render();
+  if(tracing&&tracer&&tracer.samples>=1)tracer.renderSample();
+  else render();
   canvas.toBlob(blob=>{
     if(!blob)return;
     const link=document.createElement('a');
