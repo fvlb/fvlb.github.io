@@ -8,5 +8,8 @@
 <label>Время (МСК) <input id="hour" type="range" min="9" max="18" value="13"> <output id="clock"></output></label>
 <p id="error" hidden>Для объёмного вида требуется WebGL. Можно вернуться на общий план.</p><canvas id="view" tabindex="0" aria-label="Панорама комнаты"></canvas>
 <footer><button id="forward">Шаг вперёд</button><button id="back">Назад</button><small>Потяните изображение для обзора, в том числе вверх на потолок. Для ходьбы — стрелки или WASD.</small></footer>
-<p>Эскиз интерьера по обмерам: кухня и комната — потолок 2,63 м, санузел — 2,50 м. Модели передают форму и масштаб предметов, отделка и освещение предложены для примера.</p></main>
-<script src="three.min.js"></script><script src="sun.js"></script><script src="interior.js"></script></html>
+<p><button id="windowView">Посмотреть на окно</button> <button id="snapshot">Сохранить кадр PNG</button></p>
+<small>За окном — условный московский двор: деревья показаны на расстоянии около 30 м. Высота деревьев, рисунок рам и модель радиатора иллюстративные.</small>
+<p>Интерьер по обмерам: кухня и комната — потолок 2,63 м, санузел — 2,50 м. Отделка предложена для примера. Фотоматериалы Poly Haven (CC0):
+<a href="https://polyhaven.com/a/oak_veneer_01">дуб</a>, <a href="https://polyhaven.com/a/rough_linen">лён</a>, <a href="https://polyhaven.com/a/marble_01">мрамор</a>, <a href="https://polyhaven.com/a/beige_wall_001">штукатурка</a>.</p></main>
+<script src="three.min.js"></script><script src="materials.js"></script><script src="sun.js"></script><script src="interior.js"></script></html>
