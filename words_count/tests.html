@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ru">
+    <head>
+        <meta charset="utf-8" />
+        <title>Проверка подсчёта слов</title>
+        <script src="jszip.min.js"></script>
+        <script src="books.js"></script>
+    </head>
+    <body>
+        <pre id="report">Проверка…</pre>
+        <script>
+            /* global JSZip, bookWords */
+            async function testBooks() {
+                const signal = new AbortController().signal;
+                const cases = [
+                    ['txt', 'один < два > три', 3],
+                    ['txt', 'Когда-нибудь rock’n’roll — да!', 3],
+                    ['txt', '', 0],
+                    [
+                        'fb2',
+                        '<FictionBook><description>Автор</description><body><p>При<emphasis>вет</emphasis>&#160;мир</p><p>Дальше</p></body><binary>abc</binary></FictionBook>',
+                        3,
+                    ],
+                    ['rtf', String.raw`{\rtf1\ansi Hello world}`, 2],
+                    [
+                        'rtf',
+                        String.raw`{\rtf1\ansi\ansicpg1251{\fonttbl{\f0 Arial;}}\'cc\'e8\'f0\par \u1071?}`,
+                        2,
+                    ],
+                    [
+                        'docx',
+                        new JSZip().file(
+                            'word/document.xml',
+                            '<w:document xmlns:w="urn:word"><w:body><w:p><w:r><w:t>При</w:t></w:r><w:r><w:t>вет</w:t></w:r></w:p><w:p><w:t>мир</w:t></w:p></w:body></w:document>',
+                        ),
+                        2,
+                    ],
+                    [
+                        'epub',
+                        new JSZip()
+                            .file(
+                                'META-INF/container.xml',
+                                '<container><rootfile full-path="OPS/book.opf"/></container>',
+                            )
+                            .file(
+                                'OPS/book.opf',
+                                '<package><manifest><item id="a" href="ch%201.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>',
+                            )
+                            .file(
+                                'OPS/ch 1.xhtml',
+                                '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Title</title></head><body><p>Hello world</p></body></html>',
+                            )
+                            .file('OPS/unused.xhtml', '<html><body>Ignored</body></html>'),
+                        2,
+                    ],
+                ];
+                for (const [type, data, expected] of cases) {
+                    const bytes =
+                        typeof data === 'string'
+                            ? new TextEncoder().encode(data)
+                            : await data.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+                    const actual = await bookWords(bytes, type, signal);
+                    if (actual !== expected)
+                        throw new Error(`${type}: ожидалось ${expected}, получено ${actual}`);
+                }
+                return `Пройдено: ${cases.length}`;
+            }
+            testBooks()
+                .then((result) => (document.getElementById('report').textContent = result))
+                .catch((error) => (document.getElementById('report').textContent = error.message));
+        </script>
+    </body>
+</html>

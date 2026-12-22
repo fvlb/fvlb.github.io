@@ -1,647 +1,304 @@
-// Элементы DOM
-const dropZone = document.getElementById('dropZone');
-const treeContainer = document.getElementById('treeContainer');
-const treeView = document.getElementById('treeView');
-const folderNameEl = document.getElementById('folderName');
-const clearBtn = document.getElementById('clearBtn');
-const timingInfo = document.getElementById('timingInfo');
+/* global JSZip, bookWords, formats, extension */
+const byId = (id) => document.getElementById(id);
+const zone = byId('drop-zone');
+const speed = byId('speed');
+const progress = byId('progress');
+const clear = byId('clearBtn');
+const statusText = byId('status');
+const tree = byId('tree');
+const results = byId('results');
+const errors = byId('errors');
+let active;
+let root;
 
-// Статистика
-let stats = {
-    folders: 0,
-    files: 0,
-    totalSize: 0,
-    totalWords: 0
-};
-
-// Время обработки
-let processingTimes = {
-    startTime: null,
-    endTime: null
-};
-
-// Скорость чтения (слов в минуту)
-const READING_SPEED = 150;
-
-// Расширения электронных книг
-const EBOOK_EXTENSIONS = ['fb2', 'rtf', 'epub', 'txt', 'docx'];
-
-// Проверка, является ли файл электронной книгой
-function isEbook(filename) {
-    const ext = filename.split('.').pop().toLowerCase();
-    return EBOOK_EXTENSIONS.includes(ext);
+function reset() {
+    active?.abort();
+    active = root = null;
+    results.hidden = progress.hidden = clear.hidden = true;
+    tree.replaceChildren();
+    errors.querySelector('ul').replaceChildren();
+    statusText.textContent = '';
 }
+clear.onclick = reset;
 
-// Конвертация RTF в текст
-function rtfToText(rtf) {
-    // Удаляем RTF заголовок и управляющие последовательности
-    let text = rtf
-        // Удаляем RTF заголовок
-        .replace(/\{\\rtf1[^}]*\}/g, '')
-        // Удаляем управляющие слова RTF (например, \par, \pard, \b, \i и т.д.)
-        .replace(/\\[a-z]+(-?\d+)?[ ]?/gi, ' ')
-        // Удаляем специальные символы RTF
-        .replace(/[{}]/g, ' ')
-        // Удаляем escape-последовательности
-        .replace(/\\'[0-9a-f]{2}/gi, ' ')
-        // Заменяем множественные пробелы на один
-        .replace(/\s+/g, ' ')
-        .trim();
-    
-    return text;
-}
-
-// Подсчёт слов в тексте
-function countWords(text, fileType = null) {
-    let processedText = text;
-    
-    // Для RTF файлов конвертируем в текст
-    if (fileType === 'rtf') {
-        processedText = rtfToText(processedText);
-    }
-    
-    // Для FB2 файлов удаляем содержимое тегов <binary> и <description>
-    if (fileType === 'fb2') {
-        processedText = processedText
-            .replace(/<binary[^>]*>[\s\S]*?<\/binary>/gi, ' ')
-            .replace(/<description[^>]*>[\s\S]*?<\/description>/gi, ' ');
-    }
-    
-    // Удаляем HTML теги, XML теги и специальные символы
-    const cleanText = processedText
-        .replace(/<[^>]*>/g, ' ') // Удаляем HTML/XML теги
-        .replace(/[^\p{L}\p{N}\s]/gu, ' ') // Оставляем только буквы, цифры и пробелы
-        .replace(/\s+/g, ' ') // Заменяем множественные пробелы на один
-        .trim();
-    
-    if (!cleanText) return 0;
-    
-    // Разбиваем на слова и считаем
-    const words = cleanText.split(/\s+/).filter(word => word.length > 0);
-    return words.length;
-}
-
-// Чтение содержимого файла как текста
-async function readFileAsText(file, encoding = 'UTF-8') {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = (e) => resolve(e.target.result);
-        reader.onerror = reject;
-        reader.readAsText(file, encoding);
-    });
-}
-
-// Проверка, является ли текст валидным UTF-8
-function isValidUTF8(text) {
-    // Проверяем наличие символов замены (�), которые появляются при неправильной кодировке
-    const replacementChar = '\uFFFD';
-    const replacementCount = (text.match(new RegExp(replacementChar, 'g')) || []).length;
-    
-    // Если более 5% символов - это символы замены, считаем что кодировка неверная
-    return replacementCount < text.length * 0.05;
-}
-
-// Подсчёт слов в файле электронной книги
-async function countWordsInEbook(file) {
-    try {
-        const ext = file.name.split('.').pop().toLowerCase();
-        let text;
-        
-        // Для txt файлов пробуем сначала UTF-8, потом cp1251
-        if (ext === 'txt') {
-            text = await readFileAsText(file, 'UTF-8');
-            
-            // Если UTF-8 не подходит, пробуем cp1251 (windows-1251)
-            if (!isValidUTF8(text)) {
-                text = await readFileAsText(file, 'windows-1251');
-            }
-        } else {
-            // Для остальных форматов используем UTF-8
-            text = await readFileAsText(file, 'UTF-8');
-        }
-        
-        return countWords(text, ext);
-    } catch (error) {
-        console.error('Error counting words:', error);
-        return null;
-    }
-}
-
-// Проверка, является ли файл zip-архивом
-function isZipFile(filename) {
-    const ext = filename.split('.').pop().toLowerCase();
-    return ext === 'zip';
-}
-
-// Обработка zip-файла и подсчёт слов во вложенных книгах
-async function processZipFile(file) {
-    try {
-        const zip = await JSZip.loadAsync(file);
-        let totalWords = 0;
-        const ebookFiles = [];
-        
-        // Находим все файлы электронных книг в архиве
-        zip.forEach((relativePath, zipEntry) => {
-            if (!zipEntry.dir && isEbook(relativePath)) {
-                ebookFiles.push({ path: relativePath, entry: zipEntry });
-            }
-        });
-        
-        // Подсчитываем слова в каждой книге
-        for (const { path, entry } of ebookFiles) {
-            try {
-                const ext = path.split('.').pop().toLowerCase();
-                let text;
-                
-                if (ext === 'txt') {
-                    // Пробуем UTF-8
-                    text = await entry.async('text');
-                    
-                    // Если не подходит, пробуем cp1251
-                    if (!isValidUTF8(text)) {
-                        const arrayBuffer = await entry.async('arraybuffer');
-                        const decoder = new TextDecoder('windows-1251');
-                        text = decoder.decode(arrayBuffer);
-                    }
-                } else {
-                    text = await entry.async('text');
-                }
-                
-                const words = countWords(text, ext);
-                if (words > 0) {
-                    totalWords += words;
-                }
-            } catch (error) {
-                console.error(`Error processing ${path}:`, error);
-            }
-        }
-        
-        return totalWords > 0 ? totalWords : null;
-    } catch (error) {
-        console.error('Error processing zip file:', error);
-        return null;
-    }
-}
-
-// Обработчики drag & drop
-dropZone.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    dropZone.classList.add('drag-over');
-});
-
-dropZone.addEventListener('dragleave', () => {
-    dropZone.classList.remove('drag-over');
-});
-
-dropZone.addEventListener('drop', async (e) => {
-    e.preventDefault();
-    dropZone.classList.remove('drag-over');
-    
-    const items = e.dataTransfer.items;
-    
-    if (items) {
-        for (let i = 0; i < items.length; i++) {
-            const item = items[i].webkitGetAsEntry();
-            if (item && item.isDirectory) {
-                await processDirectory(item);
-                break; // Обрабатываем только первую папку
-            }
-        }
-    }
-});
-
-// Клик для выбора папки
-dropZone.addEventListener('click', () => {
+function choose(folder) {
     const input = document.createElement('input');
     input.type = 'file';
-    input.webkitdirectory = true;
     input.multiple = true;
-    
-    input.addEventListener('change', (e) => {
-        const files = Array.from(e.target.files);
-        if (files.length > 0) {
-            processFilesArray(files);
-        }
-    });
-    
+    input.webkitdirectory = folder;
+    input.onchange = () => {
+        if (input.files.length) run(Array.from(input.files), []);
+    };
     input.click();
-});
+}
+byId('folderBtn').onclick = () => choose(true);
+byId('filesBtn').onclick = () => choose(false);
+zone.ondragover = (event) => {
+    event.preventDefault();
+    zone.classList.add('active');
+};
+zone.ondragleave = () => zone.classList.remove('active');
+zone.ondrop = (event) => {
+    event.preventDefault();
+    zone.classList.remove('active');
+    const items = Array.from(event.dataTransfer.items).filter((item) => item.kind === 'file');
+    const entries = items
+        .map((item) => item.getAsFileSystemHandle?.() ?? item.webkitGetAsEntry?.())
+        .filter(Boolean);
+    run(Array.from(event.dataTransfer.files), entries);
+};
 
-// Обработка папки через drag & drop
-async function processDirectory(directoryEntry) {
-    processingTimes.startTime = new Date();
-    stats = { folders: 0, files: 0, totalSize: 0, totalWords: 0 };
-    
-    folderNameEl.textContent = `📁 ${directoryEntry.name}`;
-    treeView.innerHTML = '';
-    timingInfo.innerHTML = '';
-    
-    const tree = await buildTreeFromEntry(directoryEntry);
-    
-    // Подсчитываем суммы слов для всех папок
-    stats.totalWords = calculateFolderWordCount(tree);
-    
-    renderTree(tree, treeView);
-    
-    processingTimes.endTime = new Date();
-    
-    addStats();
-    displayTimingInfo();
-    treeContainer.classList.remove('hidden');
+function folder(name) {
+    return { name, children: [], folders: new Map(), words: 0, size: 0 };
+}
+function subfolder(parent, name) {
+    if (!parent.folders.has(name)) {
+        const child = folder(name);
+        parent.folders.set(name, child);
+        parent.children.push(child);
+    }
+    return parent.folders.get(name);
 }
 
-// Обработка файлов через input
-async function processFilesArray(files) {
-    processingTimes.startTime = new Date();
-    stats = { folders: 0, files: 0, totalSize: 0, totalWords: 0 };
-    
-    // Получаем имя корневой папки
-    const rootPath = files[0].webkitRelativePath.split('/')[0];
-    folderNameEl.textContent = `📁 ${rootPath}`;
-    
-    treeView.innerHTML = '';
-    timingInfo.innerHTML = '';
-    
-    const tree = await buildTreeFromFiles(files);
-    
-    // Подсчитываем суммы слов для всех папок
-    stats.totalWords = calculateFolderWordCount(tree);
-    
-    renderTree(tree, treeView);
-    
-    processingTimes.endTime = new Date();
-    
-    addStats();
-    displayTimingInfo();
-    treeContainer.classList.remove('hidden');
+async function collect(entry, parent, signal) {
+    signal.throwIfAborted();
+    if (entry.kind === 'file' || entry.isFile) {
+        parent.children.push({ name: entry.name, entry });
+        return;
+    }
+    const dir = subfolder(parent, entry.name);
+    if (entry.kind === 'directory') {
+        for await (const child of entry.values()) await collect(child, dir, signal);
+        return;
+    }
+    const reader = entry.createReader();
+    while (true) {
+        const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+        if (!batch.length) return;
+        for (const child of batch) await collect(child, dir, signal);
+    }
 }
 
-// Построение дерева из Entry API
-async function buildTreeFromEntry(entry, path = '') {
-    const node = {
-        name: entry.name,
-        type: entry.isDirectory ? 'folder' : 'file',
-        children: [],
-        path: path + '/' + entry.name
-    };
-    
-    if (entry.isDirectory) {
-        stats.folders++;
-        const reader = entry.createReader();
-        const entries = await readAllEntries(reader);
-        
-        for (const childEntry of entries) {
-            const childNode = await buildTreeFromEntry(childEntry, node.path);
-            node.children.push(childNode);
+async function run(files, entries) {
+    reset();
+    active = new AbortController();
+    const { signal } = active;
+    const start = performance.now();
+    const selection = folder('Выбранные файлы');
+    const tasks = [];
+    const warnings = [];
+    let unsupported = 0,
+        folders = 0,
+        books = 0,
+        done = 0;
+    progress.removeAttribute('value');
+    progress.hidden = clear.hidden = false;
+    clear.textContent = 'Отменить';
+    statusText.textContent = 'Чтение списка файлов…';
+
+    function enqueue(dir, path) {
+        folders++;
+        for (const child of dir.children) {
+            if (child.children) enqueue(child, path + child.name + '/');
+            else tasks.push({ node: child, path: path + child.name });
         }
-        
-        // Сортировка: папки сначала, потом файлы
-        node.children.sort((a, b) => {
-            if (a.type === b.type) {
-                return a.name.localeCompare(b.name);
+    }
+    async function processFile({ node, path }) {
+        const type = extension(node.name);
+        async function addBook(name, read) {
+            try {
+                const bytes = await read();
+                signal.throwIfAborted();
+                const count = await bookWords(bytes, extension(name), signal);
+                node.words = (node.words ?? 0) + count;
+                books++;
+            } catch (error) {
+                signal.throwIfAborted();
+                warnings.push(`${name}: ${error.message}`);
             }
-            return a.type === 'folder' ? -1 : 1;
-        });
-    } else {
-        stats.files++;
-        // Получаем размер файла
-        const file = await getFileFromEntry(entry);
-        if (file) {
+        }
+        try {
+            const file =
+                node.file ||
+                (await (node.entry.getFile
+                    ? node.entry.getFile()
+                    : new Promise((resolve, reject) => node.entry.file(resolve, reject))));
+            signal.throwIfAborted();
             node.size = file.size;
-            stats.totalSize += file.size;
-            
-            // Подсчёт слов для zip-архивов
-            if (isZipFile(entry.name)) {
-                node.wordCount = await processZipFile(file);
-            }
-            // Подсчёт слов для электронных книг
-            else if (isEbook(entry.name)) {
-                node.wordCount = await countWordsInEbook(file);
-            }
-        }
-    }
-    
-    return node;
-}
-
-// Чтение всех записей из директории
-function readAllEntries(reader) {
-    return new Promise((resolve, reject) => {
-        const entries = [];
-        
-        function readEntries() {
-            reader.readEntries((results) => {
-                if (results.length === 0) {
-                    resolve(entries);
-                } else {
-                    entries.push(...results);
-                    readEntries();
+            if (type === 'zip') {
+                const zip = await JSZip.loadAsync(file);
+                let found = false;
+                for (const entry of Object.values(zip.files)) {
+                    signal.throwIfAborted();
+                    if (entry.dir || !formats.includes(extension(entry.name))) continue;
+                    found = true;
+                    await addBook(`${path}/${entry.name}`, () => entry.async('uint8array'));
                 }
-            }, reject);
+                if (!found) warnings.push(`${path}: нет поддерживаемых книг`);
+            } else if (formats.includes(type)) {
+                await addBook(path, async () => new Uint8Array(await file.arrayBuffer()));
+            } else unsupported++;
+        } catch (error) {
+            signal.throwIfAborted();
+            warnings.push(`${path}: ${error.message}`);
         }
-        
-        readEntries();
-    });
-}
-
-// Получение файла из Entry
-function getFileFromEntry(fileEntry) {
-    return new Promise((resolve) => {
-        fileEntry.file(resolve, () => resolve(null));
-    });
-}
-
-// Построение дерева из массива файлов
-async function buildTreeFromFiles(files) {
-    const root = {
-        name: files[0].webkitRelativePath.split('/')[0],
-        type: 'folder',
-        children: [],
-        path: ''
-    };
-    
-    stats.folders = 1;
-    
-    // Создаём промисы для подсчёта слов
-    const wordCountPromises = [];
-    
-    files.forEach(file => {
-        const parts = file.webkitRelativePath.split('/').slice(1);
-        let current = root;
-        
-        parts.forEach((part, index) => {
-            const isFile = index === parts.length - 1;
-            
-            let child = current.children.find(c => c.name === part);
-            
-            if (!child) {
-                child = {
-                    name: part,
-                    type: isFile ? 'file' : 'folder',
-                    children: [],
-                    path: parts.slice(0, index + 1).join('/'),
-                    file: isFile ? file : null
-                };
-                
-                if (isFile) {
-                    child.size = file.size;
-                    stats.files++;
-                    stats.totalSize += file.size;
-                    
-                    // Добавляем промис для подсчёта слов
-                    if (isZipFile(part)) {
-                        wordCountPromises.push(
-                            processZipFile(file).then(count => {
-                                child.wordCount = count;
-                            })
-                        );
-                    } else if (isEbook(part)) {
-                        wordCountPromises.push(
-                            countWordsInEbook(file).then(count => {
-                                child.wordCount = count;
-                            })
-                        );
-                    }
-                } else {
-                    stats.folders++;
-                }
-                
-                current.children.push(child);
-            }
-            
-            current = child;
-        });
-    });
-    
-    // Ждём завершения всех подсчётов слов
-    await Promise.all(wordCountPromises);
-    
-    // Сортировка
-    sortTree(root);
-    
-    return root;
-}
-
-// Рекурсивная сортировка дерева
-function sortTree(node) {
-    if (node.children && node.children.length > 0) {
-        node.children.sort((a, b) => {
-            if (a.type === b.type) {
-                return a.name.localeCompare(b.name);
-            }
-            return a.type === 'folder' ? -1 : 1;
-        });
-        
-        node.children.forEach(child => sortTree(child));
     }
-}
-
-// Подсчёт суммы слов в папке (рекурсивно)
-function calculateFolderWordCount(node) {
-    if (node.type === 'file') {
-        return node.wordCount || 0;
-    }
-    
-    if (node.type === 'folder' && node.children) {
-        let totalWords = 0;
-        node.children.forEach(child => {
-            totalWords += calculateFolderWordCount(child);
-        });
-        node.wordCount = totalWords;
-        return totalWords;
-    }
-    
-    return 0;
-}
-
-// Отрисовка дерева
-function renderTree(node, container, level = 0) {
-    const item = document.createElement('div');
-    item.className = 'tree-item';
-    item.style.paddingLeft = `${level * 20}px`;
-    
-    const content = document.createElement('div');
-    content.className = 'tree-item-content';
-    
-    if (node.type === 'folder' && node.children.length > 0) {
-        const toggle = document.createElement('span');
-        toggle.className = 'tree-toggle expanded';
-        toggle.textContent = '▶';
-        toggle.addEventListener('click', (e) => {
-            e.stopPropagation();
-            toggle.classList.toggle('expanded');
-            item.classList.toggle('collapsed');
-        });
-        content.appendChild(toggle);
-    } else if (node.type === 'folder') {
-        const spacer = document.createElement('span');
-        spacer.style.width = '16px';
-        spacer.style.display = 'inline-block';
-        content.appendChild(spacer);
-    }
-    
-    const icon = document.createElement('span');
-    icon.className = 'tree-icon';
-    icon.textContent = node.type === 'folder' ? '📁' : getFileIcon(node.name);
-    content.appendChild(icon);
-    
-    const name = document.createElement('span');
-    name.className = `tree-name tree-${node.type}`;
-    
-    // Добавляем количество слов для папок и файлов
-    if (node.wordCount !== undefined && node.wordCount !== null && node.wordCount > 0) {
-        name.textContent = `[${node.wordCount.toLocaleString()}] ${node.name}`;
-    } else {
-        name.textContent = node.name;
-    }
-    
-    if (node.type === 'file' && node.size !== undefined) {
-        name.textContent += ` (${formatSize(node.size)})`;
-    }
-    
-    content.appendChild(name);
-    item.appendChild(content);
-    
-    if (node.children && node.children.length > 0) {
-        const childrenContainer = document.createElement('div');
-        childrenContainer.className = 'tree-children';
-        
-        node.children.forEach(child => {
-            renderTree(child, childrenContainer, level + 1);
-        });
-        
-        item.appendChild(childrenContainer);
-    }
-    
-    container.appendChild(item);
-}
-
-// Получение иконки для файла
-function getFileIcon(filename) {
-    const ext = filename.split('.').pop().toLowerCase();
-    const icons = {
-        'js': '📜',
-        'ts': '📘',
-        'json': '📋',
-        'html': '🌐',
-        'css': '🎨',
-        'md': '📝',
-        'txt': '📄',
-        'pdf': '📕',
-        'jpg': '🖼️',
-        'jpeg': '🖼️',
-        'png': '🖼️',
-        'gif': '🖼️',
-        'svg': '🎭',
-        'mp4': '🎬',
-        'mp3': '🎵',
-        'zip': '📦',
-        'rar': '📦',
-        'py': '🐍',
-        'java': '☕',
-        'cpp': '⚙️',
-        'c': '⚙️',
-        'go': '🔷',
-        'rs': '🦀',
-        'php': '🐘',
-        'rb': '💎',
-        'sh': '🔧',
-        'yml': '⚙️',
-        'yaml': '⚙️',
-        'xml': '📰',
-        'sql': '🗄️'
-    };
-    
-    return icons[ext] || '📄';
-}
-
-// Форматирование размера файла
-function formatSize(bytes) {
-    if (bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i];
-}
-
-// Добавление статистики
-function addStats() {
-    const existingStats = treeView.parentElement.querySelector('.stats');
-    if (existingStats) {
-        existingStats.remove();
-    }
-    
-    const statsDiv = document.createElement('div');
-    statsDiv.className = 'stats';
-    statsDiv.innerHTML = `
-        <div class="stat-item">
-            <span class="stat-label">📁 Папок:</span>
-            <span class="stat-value">${stats.folders}</span>
-        </div>
-        <div class="stat-item">
-            <span class="stat-label">📄 Файлов:</span>
-            <span class="stat-value">${stats.files}</span>
-        </div>
-        <div class="stat-item">
-            <span class="stat-label">💾 Общий размер:</span>
-            <span class="stat-value">${formatSize(stats.totalSize)}</span>
-        </div>
-    `;
-    
-    treeView.parentElement.appendChild(statsDiv);
-}
-
-// Форматирование даты и времени
-function formatDateTime(date) {
-    const pad = (n) => String(n).padStart(2, '0');
-    return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
-
-// Форматирование времени чтения
-function formatReadingTime(words) {
-    const minutes = words / READING_SPEED;
-    const totalHours = Math.floor(minutes / 60);
-    const mins = Math.floor(minutes % 60);
-    
-    // Если больше 24 часов, разбиваем на дни
-    if (totalHours >= 24) {
-        const days = Math.floor(totalHours / 24);
-        const hours = totalHours % 24;
-        
-        if (hours > 0) {
-            return `${days} сут ${hours} ч`;
-        } else {
-            return `${days} сут`;
+    const queue = tasks.values();
+    async function worker() {
+        for (const task of queue) {
+            signal.throwIfAborted();
+            await processFile(task);
+            signal.throwIfAborted();
+            progress.value = ++done;
+            statusText.textContent = `Файлов: ${done} / ${tasks.length}`;
         }
-    } else if (totalHours > 0) {
-        return `${totalHours} ч ${mins} мин`;
-    } else if (mins > 0) {
-        return `${mins} мин`;
-    } else {
-        return `< 1 мин`;
+    }
+    try {
+        const handles = await Promise.all(entries);
+        signal.throwIfAborted();
+        for (const [i, file] of files.entries()) {
+            if (handles[i]) continue;
+            const parts = file.webkitRelativePath.split('/');
+            parts.pop();
+            parts.reduce(subfolder, selection).children.push({ name: file.name, file });
+        }
+        for (const entry of handles) if (entry) await collect(entry, selection, signal);
+        signal.throwIfAborted();
+        if (!selection.children.length) throw new Error('Нет доступных файлов');
+        const top =
+            selection.children.length === 1 && selection.children[0].children
+                ? selection.children[0]
+                : selection;
+        enqueue(top, top === selection ? '' : top.name + '/');
+        progress.max = tasks.length || 1;
+        await Promise.all(Array.from({ length: 3 }, worker));
+        signal.throwIfAborted();
+        summarize(top);
+        root = top;
+        errors.hidden = !warnings.length;
+        errors.open = false;
+        errors.querySelector('summary').textContent = `Пропущено при обработке: ${warnings.length}`;
+        for (const message of warnings) {
+            const li = document.createElement('li');
+            li.textContent = message;
+            errors.querySelector('ul').append(li);
+        }
+        statusText.textContent = `Папок: ${folders - Number(top === selection)} · Файлов: ${done} · Книг: ${books} · Других файлов: ${unsupported} · ${((performance.now() - start) / 1000).toFixed(2)} с`;
+        render();
+        results.hidden = false;
+    } catch (error) {
+        if (!signal.aborted) statusText.textContent = `Ошибка: ${error.message}`;
+    } finally {
+        if (!signal.aborted) {
+            progress.hidden = true;
+            clear.textContent = 'Очистить';
+        }
     }
 }
 
-// Отображение информации о времени обработки
-function displayTimingInfo() {
-    if (!processingTimes.startTime || !processingTimes.endTime) return;
-    
-    const duration = (processingTimes.endTime - processingTimes.startTime) / 1000;
-    const readingTime = stats.totalWords > 0 ? formatReadingTime(stats.totalWords) : '-';
-    
-    timingInfo.innerHTML = `
-        <div><span class="timing-label">Начало обработки:</span> <span class="timing-value">${formatDateTime(processingTimes.startTime)}</span></div>
-        <div><span class="timing-label">Окончание обработки:</span> <span class="timing-value">${formatDateTime(processingTimes.endTime)}</span></div>
-        <div><span class="timing-label">Затраченное время:</span> <span class="timing-value">${duration.toFixed(2)} сек</span></div>
-        <div><span class="timing-label">Всего слов:</span> <span class="timing-value">${stats.totalWords.toLocaleString()} (время чтения: ${readingTime} при 150 слов/мин)</span></div>
-    `;
+function summarize(dir) {
+    for (const child of dir.children) {
+        if (child.children) summarize(child);
+        dir.words += child.words || 0;
+        dir.size += child.size || 0;
+    }
 }
-
-// Очистка
-clearBtn.addEventListener('click', () => {
-    treeContainer.classList.add('hidden');
-    treeView.innerHTML = '';
-    timingInfo.innerHTML = '';
-    stats = { folders: 0, files: 0, totalSize: 0, totalWords: 0 };
-    processingTimes = { startTime: null, endTime: null };
-});
+function sizeLabel(size) {
+    const units = ['Б', 'КиБ', 'МиБ', 'ГиБ', 'ТиБ'];
+    let i = 0;
+    while (size >= 1024 && i < units.length - 1) {
+        size /= 1024;
+        i++;
+    }
+    return `${Number(size.toFixed(2))} ${units[i]}`;
+}
+const plural = new Intl.PluralRules('ru');
+function label(node) {
+    const parts = [];
+    if (node.words != null) {
+        const minutes = Math.ceil(node.words / (speed.validity.valid ? speed.valueAsNumber : 150));
+        const hours = Math.floor(minutes / 60);
+        const unit = { one: 'слово', few: 'слова', many: 'слов' }[plural.select(node.words)];
+        parts.push(
+            `${node.words.toLocaleString('ru-RU')} ${unit}`,
+            `${hours ? hours + ' ч ' : ''}${minutes % 60} мин`,
+        );
+    }
+    if (node.size != null) parts.push(sizeLabel(node.size));
+    return parts.join(' · ');
+}
+const collator = new Intl.Collator('ru', { numeric: true });
+function compare(a, b) {
+    const key = byId('sort').value;
+    return (
+        Number(!!b.children) - Number(!!a.children) ||
+        (key === 'name' ? 0 : (b[key] ?? -1) - (a[key] ?? -1)) ||
+        collator.compare(a.name, b.name)
+    );
+}
+function row(node) {
+    const dir = !!node.children;
+    const item = document.createElement(dir ? 'details' : 'p');
+    const heading = dir ? document.createElement('summary') : item;
+    heading.textContent = (dir ? '📁 ' : extension(node.name) === 'zip' ? '📦 ' : '📄 ') + node.name;
+    const info = document.createElement('small');
+    info.textContent = ' ' + label(node);
+    heading.append(info);
+    if (dir) {
+        item.append(heading);
+        item.open = node.open ?? node === root;
+        function populate() {
+            if (item.childElementCount > 1) return;
+            const children = document.createElement('div');
+            node.children.sort(compare);
+            let index = 0;
+            function batch() {
+                if (!item.isConnected) return;
+                const end = Math.min(index + 200, node.children.length);
+                while (index < end) children.append(row(node.children[index++]));
+                if (index < node.children.length) requestAnimationFrame(batch);
+            }
+            item.append(children);
+            requestAnimationFrame(batch);
+        }
+        if (item.open) populate();
+        item.ontoggle = () => {
+            if (!item.isConnected) return;
+            node.open = item.open;
+            if (item.open) populate();
+        };
+    }
+    return item;
+}
+function render() {
+    if (!root) return;
+    byId('stats').textContent = `Всего: ${label(root)}`;
+    tree.replaceChildren(row(root));
+}
+function setOpen(node, open) {
+    node.open = open;
+    for (const child of node.folders.values()) setOpen(child, open);
+}
+byId('expand').onclick = () => {
+    setOpen(root, true);
+    render();
+};
+byId('collapse').onclick = () => {
+    setOpen(root, false);
+    render();
+};
+byId('sort').onchange = render;
+try {
+    speed.value = localStorage.getItem('wordsCount.speed') || '150';
+} catch {
+    /* Storage can be disabled. */
+}
+speed.onchange = () => {
+    if (!speed.reportValidity()) return;
+    try {
+        localStorage.setItem('wordsCount.speed', speed.value);
+    } catch {
+        /* Session only. */
+    }
+    render();
+};

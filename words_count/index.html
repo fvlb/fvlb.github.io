@@ -1,41 +1,54 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ru">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Просмотр структуры папок</title>
-    <link rel="stylesheet" href="styles.css">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-</head>
-<body>
-    <div class="container">
-        <header>
-            <h1>📁 Просмотр структуры папок <span class="version">v1.2</span></h1>
-            <p class="subtitle">Перетащите папку в область ниже</p>
-        </header>
-
-        <div id="dropZone" class="drop-zone">
-            <div class="drop-zone-content">
-                <svg class="drop-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                    <polyline points="7 10 12 15 17 10"></polyline>
-                    <line x1="12" y1="15" x2="12" y2="3"></line>
-                </svg>
-                <p class="drop-text">Перетащите папку сюда</p>
-                <p class="drop-hint">или нажмите для выбора</p>
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Подсчёт слов в книгах</title>
+        <link rel="stylesheet" href="styles.css" />
+        <script defer src="jszip.min.js"></script>
+        <script defer src="books.js"></script>
+        <script defer src="script.js"></script>
+    </head>
+    <body>
+        <main>
+            <h1>📚 Подсчёт слов в книгах <small>v1.3</small></h1>
+            <div id="drop-zone">
+                <p>Перетащите папки или файлы сюда</p>
+                <button type="button" id="folderBtn">Выбрать папку</button>
+                <button type="button" id="filesBtn">Выбрать файлы</button>
+                <p>TXT · FB2 · EPUB · DOCX · RTF · ZIP с книгами</p>
+                <small>Обработка на вашем устройстве, без загрузки на сервер</small>
             </div>
-        </div>
-
-        <div id="treeContainer" class="tree-container hidden">
-            <div class="tree-header">
-                <h2 id="folderName">Структура папки</h2>
-                <button id="clearBtn" class="clear-btn">Очистить</button>
+            <div class="bar">
+                <label
+                    >Скорость чтения
+                    <input type="number" id="speed" min="1" max="10000" value="150" required />
+                    слов/мин</label
+                >
+                <span id="status" role="status"></span>
+                <progress id="progress" hidden></progress>
+                <button id="clearBtn" type="button" hidden>Очистить</button>
             </div>
-            <div id="treeView" class="tree-view"></div>
-            <div id="timingInfo" class="timing-info"></div>
-        </div>
-    </div>
-
-    <script src="script.js"></script>
-</body>
+            <div id="results" hidden>
+                <div class="bar" id="stats"></div>
+                <details id="errors" hidden>
+                    <summary></summary>
+                    <ul></ul>
+                </details>
+                <div class="bar">
+                    <label
+                        >Сортировка
+                        <select id="sort">
+                            <option value="name">По имени</option>
+                            <option value="words">Больше слов</option>
+                            <option value="size">Больше размер</option>
+                        </select></label
+                    >
+                    <button id="expand" type="button">Развернуть всё</button>
+                    <button id="collapse" type="button">Свернуть всё</button>
+                </div>
+                <div id="tree"></div>
+            </div>
+        </main>
+    </body>
 </html>
