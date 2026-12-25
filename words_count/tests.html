@@ -4,6 +4,7 @@
         <meta charset="utf-8" />
         <title>Проверка подсчёта слов</title>
         <script src="jszip.min.js"></script>
+        <script src="saxes.min.js"></script>
         <script src="books.js"></script>
     </head>
     <body>
@@ -16,6 +17,11 @@
                     ['txt', 'один < два > три', 3],
                     ['txt', 'Когда-нибудь rock’n’roll — да!', 3],
                     ['txt', '', 0],
+                    [
+                        'fb2',
+                        '<book><body><p>Раз<style>нет</style></p><p><![CDATA[Два]]></p></body><body>Три</body></book>',
+                        3,
+                    ],
                     [
                         'fb2',
                         '<FictionBook><description>Автор</description><body><p>При<emphasis>вет</emphasis>&#160;мир</p><p>Дальше</p></body><binary>abc</binary></FictionBook>',
@@ -54,7 +60,8 @@
                         2,
                     ],
                 ];
-                for (const [type, data, expected] of cases) {
+                const archive = new JSZip();
+                for (const [index, [type, data, expected]] of cases.entries()) {
                     const bytes =
                         typeof data === 'string'
                             ? new TextEncoder().encode(data)
@@ -62,8 +69,39 @@
                     const actual = await bookWords(bytes, type, signal);
                     if (actual !== expected)
                         throw new Error(`${type}: ожидалось ${expected}, получено ${actual}`);
+                    archive.file(`${index}.${type}`, bytes);
                 }
-                return `Пройдено: ${cases.length}`;
+                if (location.protocol === 'file:')
+                    return `Пройдено: ${cases.length} (без проверки интерфейса)`;
+                const frame = document.createElement('iframe');
+                frame.hidden = true;
+                frame.src = 'index.html';
+                await new Promise((resolve) => {
+                    frame.onload = resolve;
+                    document.body.append(frame);
+                });
+                const app = frame.contentWindow;
+                const total = cases.reduce((sum, [, , words]) => sum + words, 0);
+                archive.file('bad.fb2', '<book><body>');
+                const blob = await archive.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+                await app.run([new File([blob], 'books.zip')], []);
+                const stats = app.document.getElementById('stats').textContent;
+                const errors = app.document.querySelectorAll('#errors li');
+                if (
+                    !stats.startsWith(`Всего: ${total} `) ||
+                    errors.length !== 1 ||
+                    !errors[0].textContent.includes('bad.fb2')
+                )
+                    throw new Error(`Ошибка обработки ZIP: ${stats}`);
+                app.document.getElementById('speed').value = 150;
+                const info = app.row({ name: 'time.txt', words: 1020000 }).querySelector('small');
+                if (
+                    !info.textContent.includes('¶ 1M · 113:20') ||
+                    !info.title.replace(/\s/g, '').includes('1020000слов·113ч20мин')
+                )
+                    throw new Error(`Ошибка отображения: ${info.textContent}`);
+                frame.remove();
+                return `Пройдено: ${cases.length + 2}`;
             }
             testBooks()
                 .then((result) => (document.getElementById('report').textContent = result))

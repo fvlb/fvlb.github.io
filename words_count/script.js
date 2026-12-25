@@ -103,56 +103,119 @@ async function run(files, entries) {
             else tasks.push({ node: child, path: path + child.name });
         }
     }
-    async function processFile({ node, path }) {
-        const type = extension(node.name);
-        async function addBook(name, read) {
+    const limit = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+    const workers = new Set();
+    let parallel = location.protocol !== 'file:' && !!window.Worker;
+    function stats() {
+        const seconds = Math.max(0.001, (performance.now() - start) / 1000);
+        return `Потоков: ${workers.size || 1} · ${(books / seconds).toFixed(1)} книг/с`;
+    }
+    function finishFile() {
+        progress.value = ++done;
+        statusText.textContent = `Файлов: ${done} / ${tasks.length} · ${stats()}`;
+    }
+    async function* jobs() {
+        for (const { node, path } of tasks) {
+            signal.throwIfAborted();
             try {
-                const bytes = await read();
+                const file =
+                    node.file ||
+                    (await (node.entry.getFile
+                        ? node.entry.getFile()
+                        : new Promise((resolve, reject) => node.entry.file(resolve, reject))));
                 signal.throwIfAborted();
-                const count = await bookWords(bytes, extension(name), signal);
-                node.words = (node.words ?? 0) + count;
+                node.size = file.size;
+                const type = extension(node.name);
+                if (type === 'zip') {
+                    const zip = await JSZip.loadAsync(file);
+                    const entries = Object.values(zip.files).filter(
+                        (entry) => !entry.dir && formats.includes(extension(entry.name)),
+                    );
+                    let remaining = entries.length;
+                    if (!remaining) warnings.push(`${path}: нет поддерживаемых книг`);
+                    for (const entry of entries) {
+                        signal.throwIfAborted();
+                        yield {
+                            node,
+                            name: `${path}/${entry.name}`,
+                            read: () => entry.async('uint8array'),
+                            finish() {
+                                if (!--remaining) finishFile();
+                                else statusText.textContent = `Книг: ${books} · ${stats()}`;
+                            },
+                        };
+                    }
+                    if (entries.length) continue;
+                } else if (formats.includes(type)) {
+                    yield {
+                        node,
+                        name: path,
+                        read: async () => new Uint8Array(await file.arrayBuffer()),
+                        finish: finishFile,
+                    };
+                    continue;
+                } else unsupported++;
+            } catch (error) {
+                signal.throwIfAborted();
+                warnings.push(`${path}: ${error.message}`);
+            }
+            finishFile();
+        }
+    }
+    const queue = jobs();
+    async function worker() {
+        let thread;
+        async function count(read, type) {
+            const bytes = await read();
+            signal.throwIfAborted();
+            if (!parallel && !thread) return bookWords(bytes, type, signal);
+            let result, onAbort;
+            try {
+                if (!thread) {
+                    thread = new Worker('worker.js');
+                    workers.add(thread);
+                }
+                result = await new Promise((resolve, reject) => {
+                    onAbort = reject;
+                    signal.addEventListener('abort', onAbort);
+                    thread.onmessage = ({ data }) => resolve(data);
+                    thread.onerror = thread.onmessageerror = reject;
+                    thread.postMessage({ bytes, type }, [bytes.buffer]);
+                });
+            } catch {
+                signal.throwIfAborted();
+                parallel = false;
+                thread?.terminate();
+                workers.delete(thread);
+                thread = null;
+                const retry = await read();
+                signal.throwIfAborted();
+                return bookWords(retry, type, signal);
+            } finally {
+                if (onAbort) signal.removeEventListener('abort', onAbort);
+            }
+            if (result.error) throw new Error(result.error);
+            return result.count;
+        }
+        for await (const { node, name, read, finish } of queue) {
+            signal.throwIfAborted();
+            try {
+                const words = await count(read, extension(name));
+                signal.throwIfAborted();
+                node.words = (node.words ?? 0) + words;
                 books++;
             } catch (error) {
                 signal.throwIfAborted();
                 warnings.push(`${name}: ${error.message}`);
             }
-        }
-        try {
-            const file =
-                node.file ||
-                (await (node.entry.getFile
-                    ? node.entry.getFile()
-                    : new Promise((resolve, reject) => node.entry.file(resolve, reject))));
-            signal.throwIfAborted();
-            node.size = file.size;
-            if (type === 'zip') {
-                const zip = await JSZip.loadAsync(file);
-                let found = false;
-                for (const entry of Object.values(zip.files)) {
-                    signal.throwIfAborted();
-                    if (entry.dir || !formats.includes(extension(entry.name))) continue;
-                    found = true;
-                    await addBook(`${path}/${entry.name}`, () => entry.async('uint8array'));
-                }
-                if (!found) warnings.push(`${path}: нет поддерживаемых книг`);
-            } else if (formats.includes(type)) {
-                await addBook(path, async () => new Uint8Array(await file.arrayBuffer()));
-            } else unsupported++;
-        } catch (error) {
-            signal.throwIfAborted();
-            warnings.push(`${path}: ${error.message}`);
+            finish();
         }
     }
-    const queue = tasks.values();
-    async function worker() {
-        for (const task of queue) {
-            signal.throwIfAborted();
-            await processFile(task);
-            signal.throwIfAborted();
-            progress.value = ++done;
-            statusText.textContent = `Файлов: ${done} / ${tasks.length}`;
-        }
+    function stopWorkers() {
+        for (const thread of workers) thread.terminate();
+        workers.clear();
     }
+    signal.addEventListener('abort', stopWorkers, { once: true });
     try {
         const handles = await Promise.all(entries);
         signal.throwIfAborted();
@@ -171,7 +234,7 @@ async function run(files, entries) {
                 : selection;
         enqueue(top, top === selection ? '' : top.name + '/');
         progress.max = tasks.length || 1;
-        await Promise.all(Array.from({ length: 3 }, worker));
+        await Promise.all(Array.from({ length: parallel ? limit : 1 }, worker));
         signal.throwIfAborted();
         summarize(top);
         root = top;
@@ -183,12 +246,14 @@ async function run(files, entries) {
             li.textContent = message;
             errors.querySelector('ul').append(li);
         }
-        statusText.textContent = `Папок: ${folders - Number(top === selection)} · Файлов: ${done} · Книг: ${books} · Других файлов: ${unsupported} · ${((performance.now() - start) / 1000).toFixed(2)} с`;
+        statusText.textContent = `Папок: ${folders - Number(top === selection)} · Файлов: ${done} · Книг: ${books} · Других файлов: ${unsupported} · ${stats()} · ${((performance.now() - start) / 1000).toFixed(2)} с`;
         render();
         results.hidden = false;
     } catch (error) {
         if (!signal.aborted) statusText.textContent = `Ошибка: ${error.message}`;
     } finally {
+        signal.removeEventListener('abort', stopWorkers);
+        stopWorkers();
         if (!signal.aborted) {
             progress.hidden = true;
             clear.textContent = 'Очистить';
@@ -218,15 +283,20 @@ function wordLabel(words) {
     const unit = { one: 'слово', few: 'слова', many: 'слов' }[plural.select(words)];
     return `${words.toLocaleString('ru-RU')} ${unit}`;
 }
-function label(node, compact = false) {
+function label(node, info) {
     const parts = [];
     if (node.words != null) {
         const minutes = Math.ceil(node.words / (speed.validity.valid ? speed.valueAsNumber : 150));
         const hours = Math.floor(minutes / 60);
-        parts.push(
-            compact ? `${compactWords.format(node.words)} слов` : wordLabel(node.words),
-            `${hours ? hours + ' ч ' : ''}${minutes % 60} мин`,
-        );
+        const verbose = `${wordLabel(node.words)} · ${hours ? hours + ' ч ' : ''}${minutes % 60} мин`;
+        if (info) {
+            info.title = verbose;
+            info.setAttribute('aria-label', verbose);
+            parts.push(
+                `¶ ${compactWords.format(node.words)}`,
+                `${hours}:${String(minutes % 60).padStart(2, '0')}`,
+            );
+        } else parts.push(verbose);
     }
     if (node.size != null) parts.push(sizeLabel(node.size));
     return parts.join(' · ');
@@ -248,9 +318,7 @@ function row(node) {
     const heading = dir ? document.createElement('summary') : item;
     heading.textContent = (dir ? '📁 ' : extension(node.name) === 'zip' ? '📦 ' : '📄 ') + node.name;
     const info = document.createElement('small');
-    const compact = node.words >= 1000;
-    info.textContent = ' ' + label(node, compact);
-    if (compact) info.title = wordLabel(node.words);
+    info.textContent = ' ' + label(node, info);
     heading.append(info);
     if (dir) {
         item.append(heading);

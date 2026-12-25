@@ -1,5 +1,5 @@
 /* exported formats, extension, bookWords */
-/* global JSZip */
+/* global JSZip, saxes */
 const formats = ['txt', 'fb2', 'rtf', 'docx', 'epub'];
 
 function extension(name) {
@@ -78,64 +78,99 @@ function rtfText(bytes) {
     return text.join('');
 }
 
-function xml(source) {
-    const doc = new DOMParser().parseFromString(source, 'application/xml');
-    if (doc.querySelector('parsererror')) throw new Error('Некорректный XML');
-    return doc;
-}
-
-function tags(doc, name) {
-    return Array.from(doc.getElementsByTagNameNS('*', name));
-}
-
-function bodyWords(doc) {
-    const bodies = tags(doc, 'body');
-    if (!bodies.length) throw new Error('Не найден текст книги');
-    for (const name of ['script', 'style', 'binary']) for (const el of tags(doc, name)) el.remove();
-    for (const name of [
-        'p',
-        'div',
-        'section',
-        'title',
-        'li',
-        'br',
-        'td',
-        'h1',
-        'h2',
-        'h3',
-        'h4',
-        'h5',
-        'h6',
-        'v',
-        'subtitle',
-        'blockquote',
-    ]) {
-        for (const el of tags(doc, name)) el.append(' ');
+function parseXml(source, open, close, text) {
+    const parser = new saxes.SaxesParser({ xmlns: true });
+    parser.on('opentag', open);
+    if (close) parser.on('closetag', close);
+    if (text) {
+        parser.on('text', text);
+        parser.on('cdata', text);
     }
-    return bodies.reduce((sum, body) => sum + countWords(body.textContent), 0);
+    parser.on('error', () => {
+        throw new Error('Некорректный XML');
+    });
+    parser.write(source).close();
+}
+
+const blocks = new Set([
+    'p',
+    'div',
+    'section',
+    'title',
+    'li',
+    'br',
+    'td',
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+    'v',
+    'subtitle',
+    'blockquote',
+]);
+
+function bodyWords(source, docx = false) {
+    const text = [];
+    let found = false;
+    let inBody = false;
+    let hidden = 0;
+    let inText = false;
+    parseXml(
+        source,
+        ({ local }) => {
+            if (local === 'body') found = inBody = true;
+            if (!inBody) return;
+            if (docx) {
+                if (local === 't') inText = true;
+                else if (['p', 'tab', 'br', 'cr'].includes(local)) text.push(' ');
+            } else if (hidden || ['script', 'style', 'binary'].includes(local)) hidden++;
+        },
+        ({ local }) => {
+            if (!inBody) return;
+            if (hidden) hidden--;
+            else if (local === 'body') {
+                inBody = false;
+                text.push(' ');
+            } else if (docx) {
+                if (local === 't') inText = false;
+            } else if (blocks.has(local)) text.push(' ');
+        },
+        (value) => {
+            if (inBody && !hidden && (!docx || inText)) text.push(value);
+        },
+    );
+    if (!found) throw new Error(docx ? 'Не найден текст DOCX' : 'Не найден текст книги');
+    return countWords(text.join(''));
 }
 
 async function readXml(zip, path) {
     const entry = zip.file(path);
     if (!entry) throw new Error(`Нет ${path}`);
-    return xml(decode(await entry.async('uint8array')).replaceAll('&nbsp;', ' '));
+    return decode(await entry.async('uint8array')).replaceAll('&nbsp;', ' ');
 }
 
 async function epubWords(zip, signal) {
-    const container = await readXml(zip, 'META-INF/container.xml');
-    const path = tags(container, 'rootfile')[0]?.getAttribute('full-path');
+    let path;
+    parseXml(await readXml(zip, 'META-INF/container.xml'), ({ local, attributes }) => {
+        if (local === 'rootfile') path ??= attributes['full-path']?.value;
+    });
     if (!path) throw new Error('Не найден манифест EPUB');
-    const pkg = await readXml(zip, path);
-    const items = new Map(tags(pkg, 'item').map((item) => [item.id, item]));
-    const chapters = tags(pkg, 'itemref');
+    const items = new Map();
+    const chapters = [];
+    parseXml(await readXml(zip, path), ({ local, attributes }) => {
+        if (local === 'item') items.set(attributes.id?.value, attributes);
+        if (local === 'itemref') chapters.push(attributes.idref?.value);
+    });
     if (!chapters.length) throw new Error('В EPUB нет глав');
     let words = 0;
     for (const chapter of chapters) {
         signal.throwIfAborted();
-        const item = items.get(chapter.getAttribute('idref'));
-        const href = item?.getAttribute('href');
+        const item = items.get(chapter);
+        const href = item?.href?.value;
         if (!href) throw new Error('Не найдена глава EPUB');
-        if (item.getAttribute('media-type') === 'image/svg+xml') continue;
+        if (item['media-type']?.value === 'image/svg+xml') continue;
         const url = new URL(href, new URL(path, 'https://book.invalid/'));
         words += bodyWords(await readXml(zip, decodeURIComponent(url.pathname.slice(1))));
     }
@@ -145,16 +180,8 @@ async function epubWords(zip, signal) {
 async function bookWords(bytes, type, signal) {
     if (type === 'txt') return countWords(decode(bytes));
     if (type === 'rtf') return countWords(rtfText(bytes));
-    if (type === 'fb2') return bodyWords(xml(decode(bytes)));
+    if (type === 'fb2') return bodyWords(decode(bytes));
     const zip = await JSZip.loadAsync(bytes);
     if (type === 'epub') return epubWords(zip, signal);
-    const doc = await readXml(zip, 'word/document.xml');
-    const body = tags(doc, 'body')[0];
-    if (!body) throw new Error('Не найден текст DOCX');
-    const text = [];
-    for (const node of body.getElementsByTagNameNS('*', '*')) {
-        if (node.localName === 't') text.push(node.textContent);
-        else if (['p', 'tab', 'br', 'cr'].includes(node.localName)) text.push(' ');
-    }
-    return countWords(text.join(''));
+    return bodyWords(await readXml(zip, 'word/document.xml'), true);
 }
