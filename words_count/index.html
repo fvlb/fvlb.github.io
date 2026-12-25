@@ -4,15 +4,15 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title data-en="Book word counter">Подсчёт слов в книгах</title>
-        <link rel="stylesheet" href="styles.css?v=1.5" />
+        <link rel="stylesheet" href="styles.css?v=1.6" />
         <script defer src="jszip.min.js"></script>
         <script defer src="saxes.min.js"></script>
         <script defer src="books.js?v=1.5"></script>
-        <script defer src="script.js?v=1.5"></script>
+        <script defer src="script.js?v=1.6"></script>
     </head>
     <body>
         <main>
-            <h1>📚 <span data-en="Book word counter">Подсчёт слов в книгах</span> <small>v1.5</small></h1>
+            <h1>📚 <span data-en="Book word counter">Подсчёт слов в книгах</span> <small>v1.6</small></h1>
             <div id="drop-zone">
                 <p class="drop-hint" data-en="Drop folders or files here">Перетащите папки или файлы сюда</p>
                 <button type="button" id="folderBtn" data-en="Choose folder">Выбрать папку</button>
@@ -28,10 +28,17 @@
                     <input type="number" id="speed" min="1" max="10000" value="150" required />
                     <span data-en="wpm">слов/мин</span></label
                 >
-                <label class="mode"
-                    ><input id="single" type="checkbox" />
-                    <span data-en="Single thread">В один поток</span></label
-                >
+                <label class="mode">
+                    <span data-en="Threads">Потоки</span>
+                    <select id="threads">
+                        <option value="auto" data-en="Auto">Авто</option>
+                        <option>1</option>
+                        <option>2</option>
+                        <option>4</option>
+                        <option>6</option>
+                        <option>8</option>
+                    </select>
+                </label>
                 <small id="nextRun" hidden data-en="Choose files again to use the new mode."
                     >Для смены режима выберите файлы заново.</small
                 >
@@ -41,6 +48,13 @@
             </div>
             <div id="results" hidden>
                 <div class="bar" id="stats"></div>
+                <details id="diagnostics">
+                    <summary data-en="Performance diagnostics">Диагностика скорости</summary>
+                    <div id="timings"></div>
+                    <small data-en="Stage times are summed across jobs and can overlap."
+                        >Время этапов суммируется по задачам. Этапы могут идти одновременно.</small
+                    >
+                </details>
                 <details id="errors" hidden>
                     <summary></summary>
                     <ul></ul>

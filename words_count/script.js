@@ -9,7 +9,7 @@ if (lang === 'en') {
 }
 const zone = byId('drop-zone');
 const speed = byId('speed');
-const single = byId('single');
+const threads = byId('threads');
 const progress = byId('progress');
 const clear = byId('clearBtn');
 const statusText = byId('status');
@@ -18,12 +18,12 @@ const results = byId('results');
 const errors = byId('errors');
 let active;
 let root;
-let lastSingle;
+let lastMode;
 
 function reset() {
     active?.abort();
     active = root = null;
-    single.disabled = false;
+    threads.disabled = false;
     byId('nextRun').hidden = true;
     results.hidden = progress.hidden = clear.hidden = true;
     tree.replaceChildren();
@@ -114,14 +114,26 @@ async function run(files, entries) {
             else tasks.push({ node: child, path: path + child.name });
         }
     }
-    const singleThread = single.checked;
-    single.disabled = true;
+    const mode = threads.value;
+    threads.disabled = true;
+    const limit =
+        mode === 'auto' ? Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1)) : Number(mode);
+    const times = { read: 0, unzip: 0, process: 0, overhead: 0 };
+    const counts = {};
+    async function timed(stage, action) {
+        const before = performance.now();
+        try {
+            return await action();
+        } finally {
+            times[stage] += performance.now() - before;
+        }
+    }
     const workers = new Set();
     let parallel = location.protocol !== 'file:' && !!window.Worker;
-    function stats() {
-        const seconds = Math.max(0.001, (performance.now() - start) / 1000);
-        const mode = singleThread ? tr('В один поток', 'Single thread') : tr('Авто', 'Auto');
-        return `${mode} · ${tr('Потоков', 'Threads')}: ${workers.size || 1} · ${(books / seconds).toFixed(1)} ${tr('книг/с', 'books/s')}`;
+    function stats(elapsed = performance.now() - start) {
+        const seconds = Math.max(0.001, elapsed / 1000);
+        const selected = mode === 'auto' ? ` (${tr('Авто', 'Auto')})` : '';
+        return `${tr('Потоков', 'Threads')}: ${workers.size || 1}${selected} · ${(books / seconds).toFixed(1)} ${tr('книг/с', 'books/s')}`;
     }
     function finishFile() {
         progress.value = ++done;
@@ -133,14 +145,16 @@ async function run(files, entries) {
             try {
                 const file =
                     node.file ||
-                    (await (node.entry.getFile
-                        ? node.entry.getFile()
-                        : new Promise((resolve, reject) => node.entry.file(resolve, reject))));
+                    (await timed('read', () =>
+                        node.entry.getFile
+                            ? node.entry.getFile()
+                            : new Promise((resolve, reject) => node.entry.file(resolve, reject)),
+                    ));
                 signal.throwIfAborted();
                 node.size = file.size;
                 const type = extension(node.name);
                 if (type === 'zip') {
-                    const zip = await JSZip.loadAsync(file);
+                    const zip = await timed('read', () => JSZip.loadAsync(file));
                     const entries = Object.values(zip.files).filter(
                         (entry) => !entry.dir && formats.includes(extension(entry.name)),
                     );
@@ -152,7 +166,7 @@ async function run(files, entries) {
                         yield {
                             node,
                             name: `${path}/${entry.name}`,
-                            read: () => entryBytes(entry),
+                            read: () => timed('unzip', () => entryBytes(entry)),
                             finish() {
                                 if (!--remaining) finishFile();
                                 else statusText.textContent = `${tr('Книг', 'Books')}: ${books} · ${stats()}`;
@@ -164,7 +178,7 @@ async function run(files, entries) {
                     yield {
                         node,
                         name: path,
-                        read: async () => new Uint8Array(await file.arrayBuffer()),
+                        read: async () => new Uint8Array(await timed('read', () => file.arrayBuffer())),
                         finish: finishFile,
                     };
                     continue;
@@ -182,11 +196,12 @@ async function run(files, entries) {
         async function count(read, type) {
             const bytes = await read();
             signal.throwIfAborted();
-            if (!parallel && !thread) return bookWords(bytes, type, signal);
+            if (!parallel && !thread) return timed('process', () => bookWords(bytes, type, signal));
             let result, onAbort;
+            const sent = performance.now();
             try {
                 if (!thread) {
-                    thread = new Worker(`worker.js?v=1.5&lang=${lang}`);
+                    thread = new Worker(`worker.js?v=1.6&lang=${lang}`);
                     workers.add(thread);
                 }
                 result = await new Promise((resolve, reject) => {
@@ -204,18 +219,22 @@ async function run(files, entries) {
                 thread = null;
                 const retry = await read();
                 signal.throwIfAborted();
-                return bookWords(retry, type, signal);
+                return timed('process', () => bookWords(retry, type, signal));
             } finally {
                 if (onAbort) signal.removeEventListener('abort', onAbort);
             }
+            times.process += result.duration;
+            times.overhead += Math.max(0, performance.now() - sent - result.duration);
             if (result.error) throw new Error(result.error);
             return result.count;
         }
         for await (const { node, name, read, finish } of queue) {
             signal.throwIfAborted();
             try {
-                const words = await count(read, extension(name));
+                const type = extension(name);
+                const words = await count(read, type);
                 signal.throwIfAborted();
+                counts[type] = (counts[type] || 0) + 1;
                 node.words = (node.words ?? 0) + words;
                 books++;
             } catch (error) {
@@ -248,15 +267,31 @@ async function run(files, entries) {
                 : selection;
         enqueue(top, top === selection ? '' : top.name + '/');
         progress.max = tasks.length || 1;
-        if (singleThread || !parallel) await worker();
-        else {
-            const limit = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
-            await Promise.all(Array.from({ length: limit }, worker));
-        }
+        const listed = performance.now();
+        if (limit === 1 || !parallel) await worker();
+        else await Promise.all(Array.from({ length: limit }, worker));
         signal.throwIfAborted();
         summarize(top);
         root = top;
-        lastSingle = singleThread;
+        lastMode = mode;
+        const elapsed = performance.now() - start;
+        const duration = (ms) => `${(ms / 1000).toFixed(2)} ${tr('с', 's')}`;
+        byId('timings').textContent = [
+            `${tr('Логических ядер', 'Logical cores')}: ${navigator.hardwareConcurrency || '?'} · ${tr('Воркеры / лимит', 'Workers / limit')}: ${workers.size}/${limit}`,
+            Object.entries(counts)
+                .sort()
+                .map(([type, n]) => `${type.toUpperCase()}: ${n}`)
+                .join(' · '),
+            `${tr('Список файлов', 'File listing')}: ${duration(listed - start)}`,
+            `${tr('Чтение и открытие ZIP', 'File reads & ZIP opening')}: ${duration(times.read)}`,
+            `${tr('Извлечение книг из ZIP', 'ZIP book extraction')}: ${duration(times.unzip)}`,
+            `${tr('Разбор книг и подсчёт', 'Book parsing & counting')}: ${duration(times.process)}`,
+            `${tr('Запуск и обмен с потоками', 'Worker startup & messaging')}: ${duration(times.overhead)}`,
+            `${tr('Слов/с', 'Words/s')}: ${Math.round((top.words * 1000) / Math.max(1, elapsed)).toLocaleString(lang)}`,
+            !parallel && tr('Использован основной поток', 'Main thread fallback used'),
+        ]
+            .filter(Boolean)
+            .join('\n');
         errors.hidden = !warnings.length;
         errors.open = false;
         errors.querySelector('summary').textContent =
@@ -271,8 +306,8 @@ async function run(files, entries) {
             `${tr('Файлов', 'Files')}: ${done}`,
             `${tr('Книг', 'Books')}: ${books}`,
             `${tr('Других файлов', 'Other files')}: ${unsupported}`,
-            stats(),
-            `${((performance.now() - start) / 1000).toFixed(2)} ${tr('с', 's')}`,
+            stats(elapsed),
+            duration(elapsed),
         ].join(' · ');
         render();
         results.hidden = false;
@@ -282,7 +317,7 @@ async function run(files, entries) {
         signal.removeEventListener('abort', stopWorkers);
         stopWorkers();
         if (!signal.aborted) {
-            single.disabled = false;
+            threads.disabled = false;
             progress.hidden = true;
             clear.textContent = tr('Очистить', 'Clear');
         }
@@ -416,14 +451,17 @@ byId('collapse').onclick = () => {
 byId('sort').onchange = render;
 try {
     speed.value = localStorage.getItem('wordsCount.speed') || '150';
-    single.checked = localStorage.getItem('wordsCount.single') === 'true';
+    const saved =
+        localStorage.getItem('wordsCount.threads') ??
+        (localStorage.getItem('wordsCount.single') === 'true' ? '1' : 'auto');
+    if (Array.from(threads.options).some((option) => option.value === saved)) threads.value = saved;
 } catch {
     /* Storage can be disabled. */
 }
-single.onchange = () => {
-    byId('nextRun').hidden = !root || single.checked === lastSingle;
+threads.onchange = () => {
+    byId('nextRun').hidden = !root || threads.value === lastMode;
     try {
-        localStorage.setItem('wordsCount.single', String(single.checked));
+        localStorage.setItem('wordsCount.threads', threads.value);
     } catch {
         /* Session only. */
     }

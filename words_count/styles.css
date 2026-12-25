@@ -49,14 +49,18 @@ input[type='number'] {
 .mode {
     display: inline-flex;
     align-items: center;
-    cursor: pointer;
-    min-height: 32px;
+    gap: 5px;
 }
 
-#single {
-    width: 17px;
-    height: 17px;
-    margin: 0 5px 0 0;
+#diagnostics {
+    padding: 5px;
+    font-size: 13px;
+}
+
+#timings {
+    white-space: pre-line;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.5;
 }
 
 .bar {

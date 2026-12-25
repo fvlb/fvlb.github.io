@@ -83,9 +83,9 @@
                 });
                 const app = frame.contentWindow;
                 const english = lang === 'en';
-                const single = app.document.getElementById('single');
+                const threads = app.document.getElementById('threads');
                 app.document.getElementById('speed').value = 150;
-                single.checked = false;
+                threads.value = 'auto';
                 const total = cases.reduce((sum, [, , words]) => sum + words, 0);
                 archive.file('bad.fb2', '<book><body>');
                 const blob = await archive.generateAsync({ type: 'blob', compression: 'DEFLATE' });
@@ -106,17 +106,21 @@
                         .includes(english ? '1020000words·113h20min' : '1020000слов·113ч20мин')
                 )
                     throw new Error(`Ошибка отображения: ${info.textContent}`);
-                single.checked = true;
-                await app.run([new File([blob], 'books.zip')], []);
-                const status = app.document.getElementById('status').textContent;
-                if (
-                    single.disabled ||
-                    !status.includes(english ? 'Single thread · Threads: 1' : 'В один поток · Потоков: 1') ||
-                    stats !== app.document.getElementById('stats').textContent
-                )
-                    throw new Error(`Ошибка однопоточного режима: ${status}`);
+                for (const limit of [1, 2, 4, 6, 8]) {
+                    threads.value = String(limit);
+                    await app.run([new File([blob], 'books.zip')], []);
+                    const timings = app.document.getElementById('timings').textContent;
+                    if (
+                        threads.disabled ||
+                        !timings.includes(`/${limit}\n`) ||
+                        !timings.includes('FB2: 2') ||
+                        /NaN|Infinity/.test(timings) ||
+                        stats !== app.document.getElementById('stats').textContent
+                    )
+                        throw new Error(`Ошибка диагностики: ${timings}`);
+                }
                 frame.remove();
-                return `Пройдено: ${cases.length + 3}`;
+                return `Пройдено: ${cases.length + 7}`;
             }
             testBooks()
                 .then((result) => (document.getElementById('report').textContent = result))

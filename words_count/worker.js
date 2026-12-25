@@ -3,9 +3,12 @@ importScripts('jszip.min.js', 'saxes.min.js', 'books.js?v=1.5');
 
 const signal = new AbortController().signal;
 self.onmessage = async ({ data: { bytes, type } }) => {
+    const start = performance.now();
+    const result = {};
     try {
-        self.postMessage({ count: await bookWords(bytes, type, signal) });
+        result.count = await bookWords(bytes, type, signal);
     } catch (error) {
-        self.postMessage({ error: error.message });
+        result.error = error.message;
     }
+    self.postMessage({ ...result, duration: performance.now() - start });
 };
