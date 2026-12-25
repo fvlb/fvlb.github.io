@@ -4,15 +4,15 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title data-en="Book word counter">Подсчёт слов в книгах</title>
-        <link rel="stylesheet" href="styles.css?v=1.6" />
+        <link rel="stylesheet" href="styles.css?v=1.7" />
         <script defer src="jszip.min.js"></script>
         <script defer src="saxes.min.js"></script>
-        <script defer src="books.js?v=1.5"></script>
-        <script defer src="script.js?v=1.6"></script>
+        <script defer src="books.js?v=1.7"></script>
+        <script defer src="script.js?v=1.7"></script>
     </head>
     <body>
         <main>
-            <h1>📚 <span data-en="Book word counter">Подсчёт слов в книгах</span> <small>v1.6</small></h1>
+            <h1>📚 <span data-en="Book word counter">Подсчёт слов в книгах</span> <small>v1.7</small></h1>
             <div id="drop-zone">
                 <p class="drop-hint" data-en="Drop folders or files here">Перетащите папки или файлы сюда</p>
                 <button type="button" id="folderBtn" data-en="Choose folder">Выбрать папку</button>
@@ -50,10 +50,25 @@
                 <div class="bar" id="stats"></div>
                 <details id="diagnostics">
                     <summary data-en="Performance diagnostics">Диагностика скорости</summary>
+                    <a id="saveReport" download data-en="Save report (.txt)">Сохранить отчёт (.txt)</a>
                     <div id="timings"></div>
                     <small data-en="Stage times are summed across jobs and can overlap."
                         >Время этапов суммируется по задачам. Этапы могут идти одновременно.</small
                     >
+                    <table>
+                        <caption data-en="Completion order · unpacked book sizes">
+                            Порядок завершения · размер после распаковки
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th data-en="Books">Книги</th>
+                                <th data-en="Books/s">Книг/с</th>
+                                <th data-en="Words/s">Слов/с</th>
+                                <th data-en="MiB/s">МиБ/с</th>
+                            </tr>
+                        </thead>
+                        <tbody id="history"></tbody>
+                    </table>
                 </details>
                 <details id="errors" hidden>
                     <summary></summary>

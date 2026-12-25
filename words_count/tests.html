@@ -5,7 +5,7 @@
         <title>Проверка подсчёта слов</title>
         <script src="jszip.min.js"></script>
         <script src="saxes.min.js"></script>
-        <script src="books.js?v=1.5"></script>
+        <script src="books.js?v=1.7"></script>
     </head>
     <body>
         <pre id="report">Проверка…</pre>
@@ -119,8 +119,48 @@
                     )
                         throw new Error(`Ошибка диагностики: ${timings}`);
                 }
+                const zip = await new JSZip().file('book.txt', 'один два').generateAsync({ type: 'blob' });
+                let activeReads = 0;
+                let peakReads = 0;
+                const files = Array.from({ length: 21 }, (_, i) => ({
+                    name: `${i}.zip`,
+                    webkitRelativePath: '',
+                    size: zip.size,
+                    async arrayBuffer() {
+                        peakReads = Math.max(peakReads, ++activeReads);
+                        await new Promise((resolve) => setTimeout(resolve, 5));
+                        activeReads--;
+                        return zip.arrayBuffer();
+                    },
+                }));
+                await app.run(files, []);
+                const rows = app.document.querySelectorAll('#history tr');
+                if (
+                    peakReads !== (app.Worker ? 4 : 1) ||
+                    !app.document
+                        .getElementById('stats')
+                        .textContent.startsWith(`${english ? 'Total' : 'Всего'}: 42 `) ||
+                    rows.length !== 2 ||
+                    rows[0].cells[0].textContent !== '1–20' ||
+                    rows[1].cells[0].textContent !== '21–21'
+                )
+                    throw new Error(`Ошибка параллельного чтения ZIP: ${peakReads}`);
+                const link = app.document.getElementById('saveReport');
+                const report = await (await fetch(link.href)).text();
+                if (
+                    !link.download.startsWith('words-8-') ||
+                    !report.includes(
+                        app.document.getElementById('timings').textContent.replaceAll('\n', '\r\n'),
+                    ) ||
+                    !report.includes('1–20\t') ||
+                    !report.includes('21–21\t') ||
+                    !report.includes('\t40\t300\r\n') ||
+                    report.includes('book.txt') ||
+                    report.includes('.zip')
+                )
+                    throw new Error(`Ошибка отчёта: ${report}`);
                 frame.remove();
-                return `Пройдено: ${cases.length + 7}`;
+                return `Пройдено: ${cases.length + 9}`;
             }
             testBooks()
                 .then((result) => (document.getElementById('report').textContent = result))

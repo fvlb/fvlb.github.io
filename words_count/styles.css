@@ -57,10 +57,34 @@ input[type='number'] {
     font-size: 13px;
 }
 
+#saveReport {
+    display: inline-block;
+    color: #ade8d3;
+    padding: 9px 0;
+}
+
 #timings {
     white-space: pre-line;
     font-variant-numeric: tabular-nums;
     line-height: 1.5;
+}
+
+#diagnostics table {
+    width: 100%;
+    max-width: 430px;
+    margin-top: 6px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+#diagnostics caption {
+    text-align: left;
+    color: #bbb;
+    font-size: 12px;
+}
+
+#diagnostics tr > :first-child {
+    text-align: left;
 }
 
 .bar {

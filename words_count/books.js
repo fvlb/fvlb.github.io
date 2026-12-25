@@ -1,4 +1,4 @@
-/* exported formats, extension, bookWords, entryBytes, lang, tr */
+/* exported formats, extension, bookWords, entryBytes, openArchive, processFile, timed, lang, tr */
 /* global JSZip, saxes */
 const formats = ['txt', 'fb2', 'rtf', 'docx', 'epub'];
 const preferred = new URLSearchParams(location.search).get('lang') || navigator.language;
@@ -156,6 +156,53 @@ function bodyWords(source, docx = false) {
                 : tr('Не найден текст книги', 'Book text not found'),
         );
     return countWords(text.join(''));
+}
+
+async function openArchive(bytes) {
+    const zip = await JSZip.loadAsync(bytes);
+    const entries = Object.values(zip.files).filter(
+        (entry) => !entry.dir && formats.includes(extension(entry.name)),
+    );
+    if (!entries.length) throw new Error(tr('нет поддерживаемых книг', 'no supported books'));
+    return entries;
+}
+
+async function timed(times, stage, action) {
+    const before = performance.now();
+    try {
+        return await action();
+    } finally {
+        times[stage] += performance.now() - before;
+    }
+}
+
+async function processFile(bytes, type, signal, report) {
+    const result = { open: 0, unzip: 0, process: 0 };
+    try {
+        if (type === 'zip') {
+            const entries = await timed(result, 'open', () => openArchive(bytes));
+            for (const entry of entries) {
+                signal.throwIfAborted();
+                const name = entry.name;
+                try {
+                    const data = await timed(result, 'unzip', () => entryBytes(entry));
+                    signal.throwIfAborted();
+                    const count = await timed(result, 'process', () =>
+                        bookWords(data, extension(name), signal),
+                    );
+                    report({ name, count, size: data.length });
+                } catch (error) {
+                    signal.throwIfAborted();
+                    report({ name, error: error.message });
+                }
+            }
+        } else {
+            result.count = await timed(result, 'process', () => bookWords(bytes, type, signal));
+        }
+    } catch (error) {
+        result.error = error.message;
+    }
+    return result;
 }
 
 async function entryBytes(entry) {

@@ -1,4 +1,4 @@
-/* global JSZip, bookWords, formats, extension, entryBytes, lang, tr */
+/* global processFile, openArchive, timed, formats, extension, entryBytes, lang, tr */
 const byId = (id) => document.getElementById(id);
 document.documentElement.lang = lang;
 if (lang === 'en') {
@@ -16,12 +16,15 @@ const statusText = byId('status');
 const tree = byId('tree');
 const results = byId('results');
 const errors = byId('errors');
+const saveReport = byId('saveReport');
 let active;
 let root;
 let lastMode;
 
 function reset() {
     active?.abort();
+    if (saveReport.href) URL.revokeObjectURL(saveReport.href);
+    saveReport.removeAttribute('href');
     active = root = null;
     threads.disabled = false;
     byId('nextRun').hidden = true;
@@ -31,6 +34,29 @@ function reset() {
     statusText.textContent = '';
 }
 clear.onclick = reset;
+
+function prepareReport(history, elapsed) {
+    const date = new Date().toISOString();
+    const lines = [
+        `${document.querySelector('h1').textContent.trim()} · ${date}`,
+        statusText.textContent,
+        byId('stats').textContent,
+        errors.querySelector('summary').textContent,
+        `${tr('Время, мс', 'Elapsed ms')}: ${elapsed.toFixed(3)}`,
+        '',
+        ...byId('timings').textContent.split('\n'),
+        document.querySelector('#diagnostics small').textContent.trim(),
+    ];
+    if (history.length) {
+        const headers = Array.from(document.querySelectorAll('#diagnostics th'), (th) => th.textContent);
+        headers.push(tr('мс', 'ms'), tr('Слов', 'Words'), tr('Байт', 'Bytes'));
+        lines.push('', document.querySelector('#diagnostics caption').textContent.trim(), headers.join('\t'));
+        for (const values of history) lines.push(values.join('\t'));
+    }
+    const file = new Blob(['\uFEFF', lines.join('\r\n'), '\r\n'], { type: 'text/plain;charset=utf-8' });
+    saveReport.download = `words-${lastMode}-${date.replace(/[:.]/g, '-')}.txt`;
+    saveReport.href = URL.createObjectURL(file);
+}
 
 function choose(folder) {
     const input = document.createElement('input');
@@ -118,14 +144,47 @@ async function run(files, entries) {
     threads.disabled = true;
     const limit =
         mode === 'auto' ? Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1)) : Number(mode);
-    const times = { read: 0, unzip: 0, process: 0, overhead: 0 };
+    const times = { read: 0, open: 0, unzip: 0, process: 0, overhead: 0 };
     const counts = {};
-    async function timed(stage, action) {
-        const before = performance.now();
+    const history = [];
+    let batchStart = start,
+        batchWords = 0,
+        batchBytes = 0;
+    function sample(now = performance.now()) {
+        const seconds = Math.max(0.001, (now - batchStart) / 1000);
+        const first = history.length * 20 + 1;
+        history.push([
+            `${first}–${books}`,
+            ((books - first + 1) / seconds).toFixed(1),
+            Math.round(batchWords / seconds).toLocaleString(lang),
+            (batchBytes / 1048576 / seconds).toFixed(2),
+            (now - batchStart).toFixed(3),
+            batchWords,
+            batchBytes,
+        ]);
+        batchStart = now;
+        batchWords = batchBytes = 0;
+    }
+    const waiting = [];
+    let reading = 0;
+    async function readFile(node, metadataOnly = false) {
+        if (reading === 4) await new Promise((resolve) => waiting.push(resolve));
+        else reading++;
         try {
-            return await action();
+            signal.throwIfAborted();
+            return await timed(times, 'read', async () => {
+                const file =
+                    node.file ||
+                    (await (node.entry.getFile
+                        ? node.entry.getFile()
+                        : new Promise((resolve, reject) => node.entry.file(resolve, reject))));
+                signal.throwIfAborted();
+                node.size = file.size;
+                if (!metadataOnly) return new Uint8Array(await file.arrayBuffer());
+            });
         } finally {
-            times[stage] += performance.now() - before;
+            if (waiting.length) waiting.shift()();
+            else reading--;
         }
     }
     const workers = new Set();
@@ -143,46 +202,39 @@ async function run(files, entries) {
         for (const { node, path } of tasks) {
             signal.throwIfAborted();
             try {
-                const file =
-                    node.file ||
-                    (await timed('read', () =>
-                        node.entry.getFile
-                            ? node.entry.getFile()
-                            : new Promise((resolve, reject) => node.entry.file(resolve, reject)),
-                    ));
-                signal.throwIfAborted();
-                node.size = file.size;
                 const type = extension(node.name);
-                if (type === 'zip') {
-                    const zip = await timed('read', () => JSZip.loadAsync(file));
-                    const entries = Object.values(zip.files).filter(
-                        (entry) => !entry.dir && formats.includes(extension(entry.name)),
-                    );
+                // Share a lone archive's books across workers instead of assigning the whole ZIP to one.
+                if (type === 'zip' && tasks.length === 1 && parallel && limit > 1) {
+                    const bytes = await readFile(node);
+                    signal.throwIfAborted();
+                    const entries = await timed(times, 'open', () => openArchive(bytes));
                     let remaining = entries.length;
-                    if (!remaining)
-                        warnings.push(`${path}: ${tr('нет поддерживаемых книг', 'no supported books')}`);
                     for (const entry of entries) {
                         signal.throwIfAborted();
                         yield {
                             node,
                             name: `${path}/${entry.name}`,
-                            read: () => timed('unzip', () => entryBytes(entry)),
+                            read: () => timed(times, 'unzip', () => entryBytes(entry)),
                             finish() {
                                 if (!--remaining) finishFile();
                                 else statusText.textContent = `${tr('Книг', 'Books')}: ${books} · ${stats()}`;
                             },
                         };
                     }
-                    if (entries.length) continue;
-                } else if (formats.includes(type)) {
+                    continue;
+                } else if (formats.includes(type) || type === 'zip') {
                     yield {
                         node,
                         name: path,
-                        read: async () => new Uint8Array(await timed('read', () => file.arrayBuffer())),
+                        read: () => readFile(node),
                         finish: finishFile,
                     };
                     continue;
-                } else unsupported++;
+                } else {
+                    await readFile(node, true);
+                    signal.throwIfAborted();
+                    unsupported++;
+                }
             } catch (error) {
                 signal.throwIfAborted();
                 warnings.push(`${path}: ${error.message}`);
@@ -193,50 +245,68 @@ async function run(files, entries) {
     const queue = jobs();
     async function worker() {
         let thread;
-        async function count(read, type) {
+        async function count(read, type, report) {
             const bytes = await read();
+            const size = bytes.length;
             signal.throwIfAborted();
-            if (!parallel && !thread) return timed('process', () => bookWords(bytes, type, signal));
             let result, onAbort;
             const sent = performance.now();
-            try {
-                if (!thread) {
-                    thread = new Worker(`worker.js?v=1.6&lang=${lang}`);
-                    workers.add(thread);
+            if (!parallel && !thread) result = await processFile(bytes, type, signal, report);
+            else
+                try {
+                    if (!thread) {
+                        thread = new Worker(`worker.js?v=1.7&lang=${lang}`);
+                        workers.add(thread);
+                    }
+                    result = await new Promise((resolve, reject) => {
+                        onAbort = reject;
+                        signal.addEventListener('abort', onAbort);
+                        thread.onmessage = ({ data }) => (data.name ? report(data) : resolve(data));
+                        thread.onerror = thread.onmessageerror = reject;
+                        thread.postMessage({ bytes, type }, [bytes.buffer]);
+                    });
+                } catch {
+                    signal.throwIfAborted();
+                    parallel = false;
+                    thread?.terminate();
+                    workers.delete(thread);
+                    thread = null;
+                    const retry = await read();
+                    signal.throwIfAborted();
+                    result = await processFile(retry, type, signal, report);
+                } finally {
+                    if (onAbort) signal.removeEventListener('abort', onAbort);
                 }
-                result = await new Promise((resolve, reject) => {
-                    onAbort = reject;
-                    signal.addEventListener('abort', onAbort);
-                    thread.onmessage = ({ data }) => resolve(data);
-                    thread.onerror = thread.onmessageerror = reject;
-                    thread.postMessage({ bytes, type }, [bytes.buffer]);
-                });
-            } catch {
-                signal.throwIfAborted();
-                parallel = false;
-                thread?.terminate();
-                workers.delete(thread);
-                thread = null;
-                const retry = await read();
-                signal.throwIfAborted();
-                return timed('process', () => bookWords(retry, type, signal));
-            } finally {
-                if (onAbort) signal.removeEventListener('abort', onAbort);
-            }
-            times.process += result.duration;
-            times.overhead += Math.max(0, performance.now() - sent - result.duration);
+            signal.throwIfAborted();
+            times.open += result.open;
+            times.unzip += result.unzip;
+            times.process += result.process;
+            if (thread) times.overhead += Math.max(0, performance.now() - sent - result.duration);
             if (result.error) throw new Error(result.error);
-            return result.count;
+            if (type !== 'zip') report({ count: result.count, size });
         }
         for await (const { node, name, read, finish } of queue) {
             signal.throwIfAborted();
-            try {
-                const type = extension(name);
-                const words = await count(read, type);
-                signal.throwIfAborted();
+            const reported = new Set();
+            function report(book) {
+                if (signal.aborted || reported.has(book.name)) return;
+                reported.add(book.name);
+                const path = book.name ? `${name}/${book.name}` : name;
+                if (book.error) {
+                    warnings.push(`${path}: ${book.error}`);
+                    return;
+                }
+                const type = extension(path);
                 counts[type] = (counts[type] || 0) + 1;
-                node.words = (node.words ?? 0) + words;
+                node.words = (node.words ?? 0) + book.count;
+                batchWords += book.count;
+                batchBytes += book.size;
                 books++;
+                if (books % 20 === 0) sample();
+                if (book.name) statusText.textContent = `${tr('Книг', 'Books')}: ${books} · ${stats()}`;
+            }
+            try {
+                await count(read, extension(name), report);
             } catch (error) {
                 signal.throwIfAborted();
                 warnings.push(`${name}: ${error.message}`);
@@ -275,6 +345,14 @@ async function run(files, entries) {
         root = top;
         lastMode = mode;
         const elapsed = performance.now() - start;
+        if (books % 20) sample(start + elapsed);
+        const table = byId('history');
+        table.replaceChildren();
+        for (const values of history) {
+            const row = table.insertRow();
+            for (const value of values.slice(0, 4)) row.insertCell().textContent = value;
+        }
+        table.parentElement.hidden = !history.length;
         const duration = (ms) => `${(ms / 1000).toFixed(2)} ${tr('с', 's')}`;
         byId('timings').textContent = [
             `${tr('Логических ядер', 'Logical cores')}: ${navigator.hardwareConcurrency || '?'} · ${tr('Воркеры / лимит', 'Workers / limit')}: ${workers.size}/${limit}`,
@@ -283,7 +361,8 @@ async function run(files, entries) {
                 .map(([type, n]) => `${type.toUpperCase()}: ${n}`)
                 .join(' · '),
             `${tr('Список файлов', 'File listing')}: ${duration(listed - start)}`,
-            `${tr('Чтение и открытие ZIP', 'File reads & ZIP opening')}: ${duration(times.read)}`,
+            `${tr('Чтение файлов', 'File reads')}: ${duration(times.read)}`,
+            `${tr('Открытие ZIP', 'ZIP opening')}: ${duration(times.open)}`,
             `${tr('Извлечение книг из ZIP', 'ZIP book extraction')}: ${duration(times.unzip)}`,
             `${tr('Разбор книг и подсчёт', 'Book parsing & counting')}: ${duration(times.process)}`,
             `${tr('Запуск и обмен с потоками', 'Worker startup & messaging')}: ${duration(times.overhead)}`,
@@ -310,6 +389,7 @@ async function run(files, entries) {
             duration(elapsed),
         ].join(' · ');
         render();
+        prepareReport(history, elapsed);
         results.hidden = false;
     } catch (error) {
         if (!signal.aborted) statusText.textContent = `${tr('Ошибка', 'Error')}: ${error.message}`;
