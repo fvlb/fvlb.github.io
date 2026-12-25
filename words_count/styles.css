@@ -42,8 +42,21 @@ select {
     cursor: pointer;
 }
 
-input {
+input[type='number'] {
     width: 6ch;
+}
+
+.mode {
+    display: inline-flex;
+    align-items: center;
+    cursor: pointer;
+    min-height: 32px;
+}
+
+#single {
+    width: 17px;
+    height: 17px;
+    margin: 0 5px 0 0;
 }
 
 .bar {
@@ -84,13 +97,162 @@ summary:hover {
     color: #acd9ff;
 }
 
-#tree small {
+#tree small,
+#tree button {
     margin-left: 1ch;
     font-size: inherit;
     color: #bbb;
+    background: none;
+    padding: 0;
+    border: 0;
+    text-align: left;
+}
+
+#tree .size::before {
+    content: ' · ';
+}
+
+#tree button[aria-expanded='true'] > span {
+    display: none;
+}
+
+#tree button[aria-expanded='true']::after {
+    content: attr(title);
+    color: #ade8d3;
 }
 
 #tree p {
     margin: 0;
     padding-left: 2ch;
+}
+
+@media (max-width: 600px) {
+    body {
+        margin: 6px;
+        font:
+            14px/1.35 system-ui,
+            sans-serif;
+        font-variant-numeric: tabular-nums;
+    }
+
+    h1 {
+        margin: 6px 0;
+        font-size: 17px;
+    }
+
+    #drop-zone {
+        padding: 5px;
+        border: 1px solid #555;
+    }
+
+    .drop-hint,
+    #controls span,
+    #tree .icon,
+    #tree:not(.by-size) .size,
+    #tree.by-size button > span:first-child:not(:only-child),
+    #tree.by-size .size::before {
+        display: none;
+    }
+
+    #drop-zone p,
+    #drop-zone small {
+        margin: 2px 0;
+        font-size: 12px;
+    }
+
+    button,
+    select,
+    input[type='number'] {
+        min-height: 36px;
+        box-sizing: border-box;
+    }
+
+    input[type='number'] {
+        width: 7ch;
+        font-size: 16px;
+    }
+
+    .bar {
+        gap: 5px;
+        padding: 5px 2px;
+    }
+
+    #status,
+    #stats {
+        font-size: 13px;
+    }
+
+    #status {
+        order: 1;
+        flex-basis: 100%;
+    }
+
+    #status:empty {
+        display: none;
+    }
+
+    #controls label {
+        flex: 1;
+        min-width: 0;
+    }
+
+    #sort {
+        width: 100%;
+    }
+
+    #controls button {
+        width: 38px;
+        font-size: 18px;
+    }
+
+    #expand::before {
+        content: '＋';
+    }
+
+    #collapse::before {
+        content: '−';
+    }
+
+    #tree details > div {
+        margin-left: 4px;
+        padding-left: 5px;
+    }
+
+    #tree summary,
+    #tree p {
+        display: grid;
+        grid-template-columns: 12px minmax(0, 1fr) auto;
+        align-items: center;
+        min-height: 36px;
+        padding: 0;
+        border-bottom: 1px solid #393939;
+    }
+
+    #tree summary::-webkit-details-marker {
+        display: none;
+    }
+
+    #tree summary::before {
+        content: '▸';
+    }
+
+    #tree details[open] > summary::before {
+        content: '▾';
+    }
+
+    #tree p::before {
+        content: '';
+    }
+
+    #tree small,
+    #tree button {
+        font-size: 13px;
+        white-space: nowrap;
+    }
+
+    #tree button[aria-expanded='true'] {
+        grid-column: 2 / -1;
+        margin: 0;
+        white-space: normal;
+    }
 }

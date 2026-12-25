@@ -16,6 +16,7 @@
                 const cases = [
                     ['txt', 'один < два > три', 3],
                     ['txt', 'Когда-нибудь rock’n’roll — да!', 3],
+                    ['txt', 'Ёж‑ёж, №42 — café, 世界, е́ж и 𐐀.', 7],
                     ['txt', '', 0],
                     [
                         'fb2',
@@ -94,7 +95,7 @@
                 )
                     throw new Error(`Ошибка обработки ZIP: ${stats}`);
                 app.document.getElementById('speed').value = 150;
-                const info = app.row({ name: 'time.txt', words: 1020000 }).querySelector('small');
+                const info = app.row({ name: 'time.txt', words: 1020000 }).querySelector('button');
                 if (
                     !info.textContent.includes('¶ 1M · 113:20') ||
                     !info.title.replace(/\s/g, '').includes('1020000слов·113ч20мин')

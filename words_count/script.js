@@ -1,7 +1,8 @@
-/* global JSZip, bookWords, formats, extension */
+/* global JSZip, bookWords, formats, extension, entryBytes */
 const byId = (id) => document.getElementById(id);
 const zone = byId('drop-zone');
 const speed = byId('speed');
+const single = byId('single');
 const progress = byId('progress');
 const clear = byId('clearBtn');
 const statusText = byId('status');
@@ -14,6 +15,7 @@ let root;
 function reset() {
     active?.abort();
     active = root = null;
+    single.disabled = false;
     results.hidden = progress.hidden = clear.hidden = true;
     tree.replaceChildren();
     errors.querySelector('ul').replaceChildren();
@@ -103,12 +105,15 @@ async function run(files, entries) {
             else tasks.push({ node: child, path: path + child.name });
         }
     }
-    const limit = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+    const singleThread = single.checked;
+    single.disabled = true;
+    const limit = singleThread ? 1 : Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
     const workers = new Set();
     let parallel = location.protocol !== 'file:' && !!window.Worker;
     function stats() {
         const seconds = Math.max(0.001, (performance.now() - start) / 1000);
-        return `Потоков: ${workers.size || 1} · ${(books / seconds).toFixed(1)} книг/с`;
+        const mode = singleThread ? 'Один поток' : `Авто: ${workers.size || 1} пот.`;
+        return `${mode} · ${(books / seconds).toFixed(1)} книг/с`;
     }
     function finishFile() {
         progress.value = ++done;
@@ -138,7 +143,7 @@ async function run(files, entries) {
                         yield {
                             node,
                             name: `${path}/${entry.name}`,
-                            read: () => entry.async('uint8array'),
+                            read: () => entryBytes(entry),
                             finish() {
                                 if (!--remaining) finishFile();
                                 else statusText.textContent = `Книг: ${books} · ${stats()}`;
@@ -255,6 +260,7 @@ async function run(files, entries) {
         signal.removeEventListener('abort', stopWorkers);
         stopWorkers();
         if (!signal.aborted) {
+            single.disabled = false;
             progress.hidden = true;
             clear.textContent = 'Очистить';
         }
@@ -275,7 +281,7 @@ function sizeLabel(size) {
         size /= 1024;
         i++;
     }
-    return `${Number(size.toFixed(2))} ${units[i]}`;
+    return `${Number(size.toFixed(2))}\u00a0${units[i]}`;
 }
 const plural = new Intl.PluralRules('ru');
 const compactWords = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
@@ -290,15 +296,15 @@ function label(node, info) {
         const hours = Math.floor(minutes / 60);
         const verbose = `${wordLabel(node.words)} · ${hours ? hours + ' ч ' : ''}${minutes % 60} мин`;
         if (info) {
-            info.title = verbose;
-            info.setAttribute('aria-label', verbose);
+            info.title = node.size == null ? verbose : `${verbose} · ${sizeLabel(node.size)}`;
+            info.setAttribute('aria-label', info.title);
             parts.push(
                 `¶ ${compactWords.format(node.words)}`,
                 `${hours}:${String(minutes % 60).padStart(2, '0')}`,
             );
         } else parts.push(verbose);
     }
-    if (node.size != null) parts.push(sizeLabel(node.size));
+    if (node.size != null && (!info || node.words == null)) parts.push(sizeLabel(node.size));
     return parts.join(' · ');
 }
 const collator = new Intl.Collator('ru', { numeric: true });
@@ -316,9 +322,28 @@ function row(node) {
     const dir = !!node.children;
     const item = document.createElement(dir ? 'details' : 'p');
     const heading = dir ? document.createElement('summary') : item;
-    heading.textContent = (dir ? '📁 ' : extension(node.name) === 'zip' ? '📦 ' : '📄 ') + node.name;
-    const info = document.createElement('small');
-    info.textContent = ' ' + label(node, info);
+    const icon = document.createElement('span');
+    icon.className = 'icon';
+    icon.textContent = dir ? '📁 ' : extension(node.name) === 'zip' ? '📦 ' : '📄 ';
+    heading.append(icon, node.name);
+    const info = document.createElement(node.words == null ? 'small' : 'button');
+    const compact = document.createElement('span');
+    compact.textContent = label(node, info);
+    info.append(compact);
+    if (node.words != null) {
+        if (node.size != null) {
+            const size = document.createElement('span');
+            size.className = 'size';
+            size.textContent = sizeLabel(node.size);
+            info.append(size);
+        }
+        info.type = 'button';
+        info.setAttribute('aria-expanded', 'false');
+        info.onclick = (event) => {
+            event.preventDefault();
+            info.setAttribute('aria-expanded', String(info.getAttribute('aria-expanded') !== 'true'));
+        };
+    }
     heading.append(info);
     if (dir) {
         item.append(heading);
@@ -348,6 +373,7 @@ function row(node) {
 }
 function render() {
     if (!root) return;
+    tree.classList.toggle('by-size', byId('sort').value.startsWith('size:'));
     byId('stats').textContent = `Всего: ${label(root)}`;
     tree.replaceChildren(row(root));
 }

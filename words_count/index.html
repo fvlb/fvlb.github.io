@@ -12,9 +12,9 @@
     </head>
     <body>
         <main>
-            <h1>📚 Подсчёт слов в книгах <small>v1.3</small></h1>
+            <h1>📚 Подсчёт слов в книгах <small>v1.4</small></h1>
             <div id="drop-zone">
-                <p>Перетащите папки или файлы сюда</p>
+                <p class="drop-hint">Перетащите папки или файлы сюда</p>
                 <button type="button" id="folderBtn">Выбрать папку</button>
                 <button type="button" id="filesBtn">Выбрать файлы</button>
                 <p>TXT · FB2 · EPUB · DOCX · RTF · ZIP с книгами</p>
@@ -26,6 +26,7 @@
                     <input type="number" id="speed" min="1" max="10000" value="150" required />
                     слов/мин</label
                 >
+                <label class="mode"><input id="single" type="checkbox" /> В один поток</label>
                 <span id="status" role="status"></span>
                 <progress id="progress" hidden></progress>
                 <button id="clearBtn" type="button" hidden>Очистить</button>
@@ -36,10 +37,10 @@
                     <summary></summary>
                     <ul></ul>
                 </details>
-                <div class="bar">
+                <div class="bar" id="controls">
                     <label
-                        >Сортировка
-                        <select id="sort">
+                        ><span>Сортировка</span>
+                        <select id="sort" aria-label="Сортировка">
                             <option value="name:asc">По имени: А → Я</option>
                             <option value="name:desc">По имени: Я → А</option>
                             <option value="words:desc">Сначала больше слов</option>
@@ -48,8 +49,12 @@
                             <option value="size:asc">Сначала маленькие файлы</option>
                         </select></label
                     >
-                    <button id="expand" type="button">Развернуть всё</button>
-                    <button id="collapse" type="button">Свернуть всё</button>
+                    <button id="expand" type="button" aria-label="Развернуть всё">
+                        <span>Развернуть всё</span>
+                    </button>
+                    <button id="collapse" type="button" aria-label="Свернуть всё">
+                        <span>Свернуть всё</span>
+                    </button>
                 </div>
                 <div id="tree"></div>
             </div>

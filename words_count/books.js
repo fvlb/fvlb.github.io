@@ -1,4 +1,4 @@
-/* exported formats, extension, bookWords */
+/* exported formats, extension, bookWords, entryBytes */
 /* global JSZip, saxes */
 const formats = ['txt', 'fb2', 'rtf', 'docx', 'epub'];
 
@@ -7,7 +7,10 @@ function extension(name) {
 }
 
 function countWords(text) {
-    const word = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[-‐‑'’][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*/gu;
+    // Use simple ranges only when every character has a known Unicode word classification.
+    const word = /[^\x00-\xA0«»\u0400-\u0481\u048A-\u04FF\u2000-\u206F№]/.test(text)
+        ? /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[-‐‑'’][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*/gu
+        : /[a-zA-Z0-9\u0400-\u04FF]+(?:[-‐‑'’][a-zA-Z0-9\u0400-\u04FF]+)*/g;
     let count = 0;
     while (word.test(text)) count++;
     return count;
@@ -145,10 +148,28 @@ function bodyWords(source, docx = false) {
     return countWords(text.join(''));
 }
 
+async function entryBytes(entry) {
+    // JSZip 3.10 exposes compressed bytes only via _data. Keep its public reader as a fallback.
+    const data = entry._data;
+    if (data?.compression?.magic === '\x08\x00' && data.compressedContent instanceof Uint8Array) {
+        let inflate;
+        try {
+            inflate = new DecompressionStream('deflate-raw');
+        } catch {
+            return entry.async('uint8array');
+        }
+        const stream = new Blob([data.compressedContent]).stream().pipeThrough(inflate);
+        const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+        if (bytes.length !== data.uncompressedSize) throw new Error('Неверный размер файла в ZIP');
+        return bytes;
+    }
+    return entry.async('uint8array');
+}
+
 async function readXml(zip, path) {
     const entry = zip.file(path);
     if (!entry) throw new Error(`Нет ${path}`);
-    return decode(await entry.async('uint8array')).replaceAll('&nbsp;', ' ');
+    return decode(await entryBytes(entry)).replaceAll('&nbsp;', ' ');
 }
 
 async function epubWords(zip, signal) {
