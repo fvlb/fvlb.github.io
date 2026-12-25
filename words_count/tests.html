@@ -76,7 +76,7 @@
                     return `Пройдено: ${cases.length} (без проверки интерфейса)`;
                 const frame = document.createElement('iframe');
                 frame.hidden = true;
-                frame.src = `index.html?lang=${lang}`;
+                frame.src = `index.html?lang=${lang}&debug=1`;
                 await new Promise((resolve) => {
                     frame.onload = resolve;
                     document.body.append(frame);
@@ -159,8 +159,22 @@
                     report.includes('.zip')
                 )
                     throw new Error(`Ошибка отчёта: ${report}`);
+                await new Promise((resolve) => {
+                    frame.onload = resolve;
+                    frame.src = `index.html?lang=${lang}`;
+                });
+                await app.run([new File(['test'], 'book.txt')], []);
+                if (
+                    !app.document.querySelector('.mode').hidden ||
+                    !app.document.getElementById('diagnostics').hidden ||
+                    app.document.getElementById('saveReport').hasAttribute('href') ||
+                    app.document
+                        .getElementById('status')
+                        .textContent.includes(english ? 'Threads' : 'Потоков')
+                )
+                    throw new Error('Диагностика видна по умолчанию');
                 frame.remove();
-                return `Пройдено: ${cases.length + 9}`;
+                return `Пройдено: ${cases.length + 10}`;
             }
             testBooks()
                 .then((result) => (document.getElementById('report').textContent = result))

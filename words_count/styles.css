@@ -46,7 +46,7 @@ input[type='number'] {
     width: 6ch;
 }
 
-.mode {
+.mode:not([hidden]) {
     display: inline-flex;
     align-items: center;
     gap: 5px;

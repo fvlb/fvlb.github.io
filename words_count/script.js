@@ -10,6 +10,8 @@ if (lang === 'en') {
 const zone = byId('drop-zone');
 const speed = byId('speed');
 const threads = byId('threads');
+const debug = new URLSearchParams(location.search).get('debug') === '1';
+threads.parentElement.hidden = byId('diagnostics').hidden = !debug;
 const progress = byId('progress');
 const clear = byId('clearBtn');
 const statusText = byId('status');
@@ -140,7 +142,7 @@ async function run(files, entries) {
             else tasks.push({ node: child, path: path + child.name });
         }
     }
-    const mode = threads.value;
+    const mode = debug ? threads.value : 'auto';
     threads.disabled = true;
     const limit =
         mode === 'auto' ? Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1)) : Number(mode);
@@ -191,8 +193,10 @@ async function run(files, entries) {
     let parallel = location.protocol !== 'file:' && !!window.Worker;
     function stats(elapsed = performance.now() - start) {
         const seconds = Math.max(0.001, elapsed / 1000);
+        const rate = `${(books / seconds).toFixed(1)} ${tr('книг/с', 'books/s')}`;
+        if (!debug) return rate;
         const selected = mode === 'auto' ? ` (${tr('Авто', 'Auto')})` : '';
-        return `${tr('Потоков', 'Threads')}: ${workers.size || 1}${selected} · ${(books / seconds).toFixed(1)} ${tr('книг/с', 'books/s')}`;
+        return `${tr('Потоков', 'Threads')}: ${workers.size || 1}${selected} · ${rate}`;
     }
     function finishFile() {
         progress.value = ++done;
@@ -302,7 +306,7 @@ async function run(files, entries) {
                 batchWords += book.count;
                 batchBytes += book.size;
                 books++;
-                if (books % 20 === 0) sample();
+                if (debug && books % 20 === 0) sample();
                 if (book.name) statusText.textContent = `${tr('Книг', 'Books')}: ${books} · ${stats()}`;
             }
             try {
@@ -345,32 +349,34 @@ async function run(files, entries) {
         root = top;
         lastMode = mode;
         const elapsed = performance.now() - start;
-        if (books % 20) sample(start + elapsed);
-        const table = byId('history');
-        table.replaceChildren();
-        for (const values of history) {
-            const row = table.insertRow();
-            for (const value of values.slice(0, 4)) row.insertCell().textContent = value;
-        }
-        table.parentElement.hidden = !history.length;
         const duration = (ms) => `${(ms / 1000).toFixed(2)} ${tr('с', 's')}`;
-        byId('timings').textContent = [
-            `${tr('Логических ядер', 'Logical cores')}: ${navigator.hardwareConcurrency || '?'} · ${tr('Воркеры / лимит', 'Workers / limit')}: ${workers.size}/${limit}`,
-            Object.entries(counts)
-                .sort()
-                .map(([type, n]) => `${type.toUpperCase()}: ${n}`)
-                .join(' · '),
-            `${tr('Список файлов', 'File listing')}: ${duration(listed - start)}`,
-            `${tr('Чтение файлов', 'File reads')}: ${duration(times.read)}`,
-            `${tr('Открытие ZIP', 'ZIP opening')}: ${duration(times.open)}`,
-            `${tr('Извлечение книг из ZIP', 'ZIP book extraction')}: ${duration(times.unzip)}`,
-            `${tr('Разбор книг и подсчёт', 'Book parsing & counting')}: ${duration(times.process)}`,
-            `${tr('Запуск и обмен с потоками', 'Worker startup & messaging')}: ${duration(times.overhead)}`,
-            `${tr('Слов/с', 'Words/s')}: ${Math.round((top.words * 1000) / Math.max(1, elapsed)).toLocaleString(lang)}`,
-            !parallel && tr('Использован основной поток', 'Main thread fallback used'),
-        ]
-            .filter(Boolean)
-            .join('\n');
+        if (debug) {
+            if (books % 20) sample(start + elapsed);
+            const table = byId('history');
+            table.replaceChildren();
+            for (const values of history) {
+                const row = table.insertRow();
+                for (const value of values.slice(0, 4)) row.insertCell().textContent = value;
+            }
+            table.parentElement.hidden = !history.length;
+            byId('timings').textContent = [
+                `${tr('Логических ядер', 'Logical cores')}: ${navigator.hardwareConcurrency || '?'} · ${tr('Воркеры / лимит', 'Workers / limit')}: ${workers.size}/${limit}`,
+                Object.entries(counts)
+                    .sort()
+                    .map(([type, n]) => `${type.toUpperCase()}: ${n}`)
+                    .join(' · '),
+                `${tr('Список файлов', 'File listing')}: ${duration(listed - start)}`,
+                `${tr('Чтение файлов', 'File reads')}: ${duration(times.read)}`,
+                `${tr('Открытие ZIP', 'ZIP opening')}: ${duration(times.open)}`,
+                `${tr('Извлечение книг из ZIP', 'ZIP book extraction')}: ${duration(times.unzip)}`,
+                `${tr('Разбор книг и подсчёт', 'Book parsing & counting')}: ${duration(times.process)}`,
+                `${tr('Запуск и обмен с потоками', 'Worker startup & messaging')}: ${duration(times.overhead)}`,
+                `${tr('Слов/с', 'Words/s')}: ${Math.round((top.words * 1000) / Math.max(1, elapsed)).toLocaleString(lang)}`,
+                !parallel && tr('Использован основной поток', 'Main thread fallback used'),
+            ]
+                .filter(Boolean)
+                .join('\n');
+        }
         errors.hidden = !warnings.length;
         errors.open = false;
         errors.querySelector('summary').textContent =
@@ -389,7 +395,7 @@ async function run(files, entries) {
             duration(elapsed),
         ].join(' · ');
         render();
-        prepareReport(history, elapsed);
+        if (debug) prepareReport(history, elapsed);
         results.hidden = false;
     } catch (error) {
         if (!signal.aborted) statusText.textContent = `${tr('Ошибка', 'Error')}: ${error.message}`;
@@ -534,7 +540,7 @@ try {
     const saved =
         localStorage.getItem('wordsCount.threads') ??
         (localStorage.getItem('wordsCount.single') === 'true' ? '1' : 'auto');
-    if (Array.from(threads.options).some((option) => option.value === saved)) threads.value = saved;
+    if (debug && Array.from(threads.options).some((option) => option.value === saved)) threads.value = saved;
 } catch {
     /* Storage can be disabled. */
 }
