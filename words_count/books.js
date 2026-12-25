@@ -1,6 +1,9 @@
-/* exported formats, extension, bookWords, entryBytes */
+/* exported formats, extension, bookWords, entryBytes, lang, tr */
 /* global JSZip, saxes */
 const formats = ['txt', 'fb2', 'rtf', 'docx', 'epub'];
+const preferred = new URLSearchParams(location.search).get('lang') || navigator.language;
+const lang = preferred.split('-')[0] === 'ru' ? 'ru' : 'en';
+const tr = (ru, en) => (lang === 'ru' ? ru : en);
 
 function extension(name) {
     return name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '';
@@ -28,7 +31,7 @@ function decode(bytes) {
 
 function rtfText(bytes) {
     const header = new TextDecoder().decode(bytes.subarray(0, 512));
-    if (!header.startsWith('{\\rtf')) throw new Error('Некорректный RTF');
+    if (!header.startsWith('{\\rtf')) throw new Error(tr('Некорректный RTF', 'Invalid RTF'));
     const page = header.match(/\\ansicpg(\d+)/)?.[1] || '1252';
     const decoder = new TextDecoder(page === '65001' ? 'utf-8' : 'windows-' + page);
     const raw = decoder.decode(bytes);
@@ -43,9 +46,11 @@ function rtfText(bytes) {
             state = { ...state };
         } else if (token === '}') {
             state = stack.pop();
-            if (!state) throw new Error('Некорректный RTF');
+            if (!state) throw new Error(tr('Некорректный RTF', 'Invalid RTF'));
         } else if (control === 'bin') {
-            throw new Error('RTF с бинарной вставкой не поддерживается');
+            throw new Error(
+                tr('RTF с бинарной вставкой не поддерживается', 'RTF with binary data is unsupported'),
+            );
         } else if (
             symbol === '*' ||
             [
@@ -77,7 +82,7 @@ function rtfText(bytes) {
             }
         }
     }
-    if (stack.length) throw new Error('Незавершённый RTF');
+    if (stack.length) throw new Error(tr('Незавершённый RTF', 'Incomplete RTF'));
     return text.join('');
 }
 
@@ -90,7 +95,7 @@ function parseXml(source, open, close, text) {
         parser.on('cdata', text);
     }
     parser.on('error', () => {
-        throw new Error('Некорректный XML');
+        throw new Error(tr('Некорректный XML', 'Invalid XML'));
     });
     parser.write(source).close();
 }
@@ -144,7 +149,12 @@ function bodyWords(source, docx = false) {
             if (inBody && !hidden && (!docx || inText)) text.push(value);
         },
     );
-    if (!found) throw new Error(docx ? 'Не найден текст DOCX' : 'Не найден текст книги');
+    if (!found)
+        throw new Error(
+            docx
+                ? tr('Не найден текст DOCX', 'DOCX text not found')
+                : tr('Не найден текст книги', 'Book text not found'),
+        );
     return countWords(text.join(''));
 }
 
@@ -160,7 +170,8 @@ async function entryBytes(entry) {
         }
         const stream = new Blob([data.compressedContent]).stream().pipeThrough(inflate);
         const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-        if (bytes.length !== data.uncompressedSize) throw new Error('Неверный размер файла в ZIP');
+        if (bytes.length !== data.uncompressedSize)
+            throw new Error(tr('Неверный размер файла в ZIP', 'Incorrect file size in ZIP'));
         return bytes;
     }
     return entry.async('uint8array');
@@ -168,7 +179,7 @@ async function entryBytes(entry) {
 
 async function readXml(zip, path) {
     const entry = zip.file(path);
-    if (!entry) throw new Error(`Нет ${path}`);
+    if (!entry) throw new Error(`${tr('Нет', 'Missing')} ${path}`);
     return decode(await entryBytes(entry)).replaceAll('&nbsp;', ' ');
 }
 
@@ -177,20 +188,20 @@ async function epubWords(zip, signal) {
     parseXml(await readXml(zip, 'META-INF/container.xml'), ({ local, attributes }) => {
         if (local === 'rootfile') path ??= attributes['full-path']?.value;
     });
-    if (!path) throw new Error('Не найден манифест EPUB');
+    if (!path) throw new Error(tr('Не найден манифест EPUB', 'EPUB manifest not found'));
     const items = new Map();
     const chapters = [];
     parseXml(await readXml(zip, path), ({ local, attributes }) => {
         if (local === 'item') items.set(attributes.id?.value, attributes);
         if (local === 'itemref') chapters.push(attributes.idref?.value);
     });
-    if (!chapters.length) throw new Error('В EPUB нет глав');
+    if (!chapters.length) throw new Error(tr('В EPUB нет глав', 'No chapters in EPUB'));
     let words = 0;
     for (const chapter of chapters) {
         signal.throwIfAborted();
         const item = items.get(chapter);
         const href = item?.href?.value;
-        if (!href) throw new Error('Не найдена глава EPUB');
+        if (!href) throw new Error(tr('Не найдена глава EPUB', 'EPUB chapter not found'));
         if (item['media-type']?.value === 'image/svg+xml') continue;
         const url = new URL(href, new URL(path, 'https://book.invalid/'));
         words += bodyWords(await readXml(zip, decodeURIComponent(url.pathname.slice(1))));

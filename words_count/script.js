@@ -1,5 +1,12 @@
-/* global JSZip, bookWords, formats, extension, entryBytes */
+/* global JSZip, bookWords, formats, extension, entryBytes, lang, tr */
 const byId = (id) => document.getElementById(id);
+document.documentElement.lang = lang;
+if (lang === 'en') {
+    for (const el of document.querySelectorAll('[data-en]')) el.textContent = el.dataset.en;
+    byId('sort').setAttribute('aria-label', 'Sort');
+    for (const button of document.querySelectorAll('#controls button'))
+        button.setAttribute('aria-label', button.querySelector('span').textContent);
+}
 const zone = byId('drop-zone');
 const speed = byId('speed');
 const single = byId('single');
@@ -11,11 +18,13 @@ const results = byId('results');
 const errors = byId('errors');
 let active;
 let root;
+let lastSingle;
 
 function reset() {
     active?.abort();
     active = root = null;
     single.disabled = false;
+    byId('nextRun').hidden = true;
     results.hidden = progress.hidden = clear.hidden = true;
     tree.replaceChildren();
     errors.querySelector('ul').replaceChildren();
@@ -86,7 +95,7 @@ async function run(files, entries) {
     active = new AbortController();
     const { signal } = active;
     const start = performance.now();
-    const selection = folder('Выбранные файлы');
+    const selection = folder(tr('Выбранные файлы', 'Selected files'));
     const tasks = [];
     const warnings = [];
     let unsupported = 0,
@@ -95,8 +104,8 @@ async function run(files, entries) {
         done = 0;
     progress.removeAttribute('value');
     progress.hidden = clear.hidden = false;
-    clear.textContent = 'Отменить';
-    statusText.textContent = 'Чтение списка файлов…';
+    clear.textContent = tr('Отменить', 'Cancel');
+    statusText.textContent = tr('Чтение списка файлов…', 'Reading file list…');
 
     function enqueue(dir, path) {
         folders++;
@@ -107,17 +116,16 @@ async function run(files, entries) {
     }
     const singleThread = single.checked;
     single.disabled = true;
-    const limit = singleThread ? 1 : Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
     const workers = new Set();
     let parallel = location.protocol !== 'file:' && !!window.Worker;
     function stats() {
         const seconds = Math.max(0.001, (performance.now() - start) / 1000);
-        const mode = singleThread ? 'Один поток' : `Авто: ${workers.size || 1} пот.`;
-        return `${mode} · ${(books / seconds).toFixed(1)} книг/с`;
+        const mode = singleThread ? tr('В один поток', 'Single thread') : tr('Авто', 'Auto');
+        return `${mode} · ${tr('Потоков', 'Threads')}: ${workers.size || 1} · ${(books / seconds).toFixed(1)} ${tr('книг/с', 'books/s')}`;
     }
     function finishFile() {
         progress.value = ++done;
-        statusText.textContent = `Файлов: ${done} / ${tasks.length} · ${stats()}`;
+        statusText.textContent = `${tr('Файлов', 'Files')}: ${done} / ${tasks.length} · ${stats()}`;
     }
     async function* jobs() {
         for (const { node, path } of tasks) {
@@ -137,7 +145,8 @@ async function run(files, entries) {
                         (entry) => !entry.dir && formats.includes(extension(entry.name)),
                     );
                     let remaining = entries.length;
-                    if (!remaining) warnings.push(`${path}: нет поддерживаемых книг`);
+                    if (!remaining)
+                        warnings.push(`${path}: ${tr('нет поддерживаемых книг', 'no supported books')}`);
                     for (const entry of entries) {
                         signal.throwIfAborted();
                         yield {
@@ -146,7 +155,7 @@ async function run(files, entries) {
                             read: () => entryBytes(entry),
                             finish() {
                                 if (!--remaining) finishFile();
-                                else statusText.textContent = `Книг: ${books} · ${stats()}`;
+                                else statusText.textContent = `${tr('Книг', 'Books')}: ${books} · ${stats()}`;
                             },
                         };
                     }
@@ -177,7 +186,7 @@ async function run(files, entries) {
             let result, onAbort;
             try {
                 if (!thread) {
-                    thread = new Worker('worker.js');
+                    thread = new Worker(`worker.js?v=1.5&lang=${lang}`);
                     workers.add(thread);
                 }
                 result = await new Promise((resolve, reject) => {
@@ -232,37 +241,50 @@ async function run(files, entries) {
         }
         for (const entry of handles) if (entry) await collect(entry, selection, signal);
         signal.throwIfAborted();
-        if (!selection.children.length) throw new Error('Нет доступных файлов');
+        if (!selection.children.length) throw new Error(tr('Нет доступных файлов', 'No files available'));
         const top =
             selection.children.length === 1 && selection.children[0].children
                 ? selection.children[0]
                 : selection;
         enqueue(top, top === selection ? '' : top.name + '/');
         progress.max = tasks.length || 1;
-        await Promise.all(Array.from({ length: parallel ? limit : 1 }, worker));
+        if (singleThread || !parallel) await worker();
+        else {
+            const limit = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+            await Promise.all(Array.from({ length: limit }, worker));
+        }
         signal.throwIfAborted();
         summarize(top);
         root = top;
+        lastSingle = singleThread;
         errors.hidden = !warnings.length;
         errors.open = false;
-        errors.querySelector('summary').textContent = `Пропущено при обработке: ${warnings.length}`;
+        errors.querySelector('summary').textContent =
+            `${tr('Пропущено при обработке', 'Skipped')}: ${warnings.length}`;
         for (const message of warnings) {
             const li = document.createElement('li');
             li.textContent = message;
             errors.querySelector('ul').append(li);
         }
-        statusText.textContent = `Папок: ${folders - Number(top === selection)} · Файлов: ${done} · Книг: ${books} · Других файлов: ${unsupported} · ${stats()} · ${((performance.now() - start) / 1000).toFixed(2)} с`;
+        statusText.textContent = [
+            `${tr('Папок', 'Folders')}: ${folders - Number(top === selection)}`,
+            `${tr('Файлов', 'Files')}: ${done}`,
+            `${tr('Книг', 'Books')}: ${books}`,
+            `${tr('Других файлов', 'Other files')}: ${unsupported}`,
+            stats(),
+            `${((performance.now() - start) / 1000).toFixed(2)} ${tr('с', 's')}`,
+        ].join(' · ');
         render();
         results.hidden = false;
     } catch (error) {
-        if (!signal.aborted) statusText.textContent = `Ошибка: ${error.message}`;
+        if (!signal.aborted) statusText.textContent = `${tr('Ошибка', 'Error')}: ${error.message}`;
     } finally {
         signal.removeEventListener('abort', stopWorkers);
         stopWorkers();
         if (!signal.aborted) {
             single.disabled = false;
             progress.hidden = true;
-            clear.textContent = 'Очистить';
+            clear.textContent = tr('Очистить', 'Clear');
         }
     }
 }
@@ -275,7 +297,7 @@ function summarize(dir) {
     }
 }
 function sizeLabel(size) {
-    const units = ['Б', 'КиБ', 'МиБ', 'ГиБ', 'ТиБ'];
+    const units = tr(['Б', 'КиБ', 'МиБ', 'ГиБ', 'ТиБ'], ['B', 'KiB', 'MiB', 'GiB', 'TiB']);
     let i = 0;
     while (size >= 1024 && i < units.length - 1) {
         size /= 1024;
@@ -283,18 +305,20 @@ function sizeLabel(size) {
     }
     return `${Number(size.toFixed(2))}\u00a0${units[i]}`;
 }
-const plural = new Intl.PluralRules('ru');
+const plural = new Intl.PluralRules(lang);
 const compactWords = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 function wordLabel(words) {
-    const unit = { one: 'слово', few: 'слова', many: 'слов' }[plural.select(words)];
-    return `${words.toLocaleString('ru-RU')} ${unit}`;
+    const unit = tr({ one: 'слово', few: 'слова', many: 'слов' }, { one: 'word', other: 'words' })[
+        plural.select(words)
+    ];
+    return `${words.toLocaleString(lang)} ${unit}`;
 }
 function label(node, info) {
     const parts = [];
     if (node.words != null) {
         const minutes = Math.ceil(node.words / (speed.validity.valid ? speed.valueAsNumber : 150));
         const hours = Math.floor(minutes / 60);
-        const verbose = `${wordLabel(node.words)} · ${hours ? hours + ' ч ' : ''}${minutes % 60} мин`;
+        const verbose = `${wordLabel(node.words)} · ${hours ? hours + tr(' ч ', ' h ') : ''}${minutes % 60} ${tr('мин', 'min')}`;
         if (info) {
             info.title = node.size == null ? verbose : `${verbose} · ${sizeLabel(node.size)}`;
             info.setAttribute('aria-label', info.title);
@@ -307,7 +331,7 @@ function label(node, info) {
     if (node.size != null && (!info || node.words == null)) parts.push(sizeLabel(node.size));
     return parts.join(' · ');
 }
-const collator = new Intl.Collator('ru', { numeric: true });
+const collator = new Intl.Collator(lang, { numeric: true });
 function sortChildren(children) {
     const [key, order] = byId('sort').value.split(':');
     const direction = order === 'asc' ? 1 : -1;
@@ -374,7 +398,7 @@ function row(node) {
 function render() {
     if (!root) return;
     tree.classList.toggle('by-size', byId('sort').value.startsWith('size:'));
-    byId('stats').textContent = `Всего: ${label(root)}`;
+    byId('stats').textContent = `${tr('Всего', 'Total')}: ${label(root)}`;
     tree.replaceChildren(row(root));
 }
 function setOpen(node, open) {
@@ -392,9 +416,18 @@ byId('collapse').onclick = () => {
 byId('sort').onchange = render;
 try {
     speed.value = localStorage.getItem('wordsCount.speed') || '150';
+    single.checked = localStorage.getItem('wordsCount.single') === 'true';
 } catch {
     /* Storage can be disabled. */
 }
+single.onchange = () => {
+    byId('nextRun').hidden = !root || single.checked === lastSingle;
+    try {
+        localStorage.setItem('wordsCount.single', String(single.checked));
+    } catch {
+        /* Session only. */
+    }
+};
 speed.onchange = () => {
     if (!speed.reportValidity()) return;
     try {

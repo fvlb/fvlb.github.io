@@ -5,12 +5,12 @@
         <title>Проверка подсчёта слов</title>
         <script src="jszip.min.js"></script>
         <script src="saxes.min.js"></script>
-        <script src="books.js"></script>
+        <script src="books.js?v=1.5"></script>
     </head>
     <body>
         <pre id="report">Проверка…</pre>
         <script>
-            /* global JSZip, bookWords */
+            /* global JSZip, bookWords, lang */
             async function testBooks() {
                 const signal = new AbortController().signal;
                 const cases = [
@@ -76,12 +76,16 @@
                     return `Пройдено: ${cases.length} (без проверки интерфейса)`;
                 const frame = document.createElement('iframe');
                 frame.hidden = true;
-                frame.src = 'index.html';
+                frame.src = `index.html?lang=${lang}`;
                 await new Promise((resolve) => {
                     frame.onload = resolve;
                     document.body.append(frame);
                 });
                 const app = frame.contentWindow;
+                const english = lang === 'en';
+                const single = app.document.getElementById('single');
+                app.document.getElementById('speed').value = 150;
+                single.checked = false;
                 const total = cases.reduce((sum, [, , words]) => sum + words, 0);
                 archive.file('bad.fb2', '<book><body>');
                 const blob = await archive.generateAsync({ type: 'blob', compression: 'DEFLATE' });
@@ -89,20 +93,30 @@
                 const stats = app.document.getElementById('stats').textContent;
                 const errors = app.document.querySelectorAll('#errors li');
                 if (
-                    !stats.startsWith(`Всего: ${total} `) ||
+                    !stats.startsWith(`${english ? 'Total' : 'Всего'}: ${total} `) ||
                     errors.length !== 1 ||
                     !errors[0].textContent.includes('bad.fb2')
                 )
                     throw new Error(`Ошибка обработки ZIP: ${stats}`);
-                app.document.getElementById('speed').value = 150;
                 const info = app.row({ name: 'time.txt', words: 1020000 }).querySelector('button');
                 if (
                     !info.textContent.includes('¶ 1M · 113:20') ||
-                    !info.title.replace(/\s/g, '').includes('1020000слов·113ч20мин')
+                    !info.title
+                        .replace(/[\s,]/g, '')
+                        .includes(english ? '1020000words·113h20min' : '1020000слов·113ч20мин')
                 )
                     throw new Error(`Ошибка отображения: ${info.textContent}`);
+                single.checked = true;
+                await app.run([new File([blob], 'books.zip')], []);
+                const status = app.document.getElementById('status').textContent;
+                if (
+                    single.disabled ||
+                    !status.includes(english ? 'Single thread · Threads: 1' : 'В один поток · Потоков: 1') ||
+                    stats !== app.document.getElementById('stats').textContent
+                )
+                    throw new Error(`Ошибка однопоточного режима: ${status}`);
                 frame.remove();
-                return `Пройдено: ${cases.length + 2}`;
+                return `Пройдено: ${cases.length + 3}`;
             }
             testBooks()
                 .then((result) => (document.getElementById('report').textContent = result))

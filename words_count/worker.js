@@ -1,5 +1,5 @@
 /* global bookWords */
-importScripts('jszip.min.js', 'saxes.min.js', 'books.js');
+importScripts('jszip.min.js', 'saxes.min.js', 'books.js?v=1.5');
 
 const signal = new AbortController().signal;
 self.onmessage = async ({ data: { bytes, type } }) => {

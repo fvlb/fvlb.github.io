@@ -3,33 +3,41 @@
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>Подсчёт слов в книгах</title>
-        <link rel="stylesheet" href="styles.css" />
+        <title data-en="Book word counter">Подсчёт слов в книгах</title>
+        <link rel="stylesheet" href="styles.css?v=1.5" />
         <script defer src="jszip.min.js"></script>
         <script defer src="saxes.min.js"></script>
-        <script defer src="books.js"></script>
-        <script defer src="script.js"></script>
+        <script defer src="books.js?v=1.5"></script>
+        <script defer src="script.js?v=1.5"></script>
     </head>
     <body>
         <main>
-            <h1>📚 Подсчёт слов в книгах <small>v1.4</small></h1>
+            <h1>📚 <span data-en="Book word counter">Подсчёт слов в книгах</span> <small>v1.5</small></h1>
             <div id="drop-zone">
-                <p class="drop-hint">Перетащите папки или файлы сюда</p>
-                <button type="button" id="folderBtn">Выбрать папку</button>
-                <button type="button" id="filesBtn">Выбрать файлы</button>
-                <p>TXT · FB2 · EPUB · DOCX · RTF · ZIP с книгами</p>
-                <small>Обработка на вашем устройстве, без загрузки на сервер</small>
+                <p class="drop-hint" data-en="Drop folders or files here">Перетащите папки или файлы сюда</p>
+                <button type="button" id="folderBtn" data-en="Choose folder">Выбрать папку</button>
+                <button type="button" id="filesBtn" data-en="Choose files">Выбрать файлы</button>
+                <p>TXT · FB2 · EPUB · DOCX · RTF · <span data-en="ZIP archives">ZIP с книгами</span></p>
+                <small data-en="Files stay on your device. Nothing is uploaded."
+                    >Обработка на вашем устройстве, без загрузки на сервер</small
+                >
             </div>
             <div class="bar">
                 <label
-                    >Скорость чтения
+                    ><span data-en="Reading speed">Скорость чтения</span>
                     <input type="number" id="speed" min="1" max="10000" value="150" required />
-                    слов/мин</label
+                    <span data-en="wpm">слов/мин</span></label
                 >
-                <label class="mode"><input id="single" type="checkbox" /> В один поток</label>
+                <label class="mode"
+                    ><input id="single" type="checkbox" />
+                    <span data-en="Single thread">В один поток</span></label
+                >
+                <small id="nextRun" hidden data-en="Choose files again to use the new mode."
+                    >Для смены режима выберите файлы заново.</small
+                >
                 <span id="status" role="status"></span>
                 <progress id="progress" hidden></progress>
-                <button id="clearBtn" type="button" hidden>Очистить</button>
+                <button id="clearBtn" type="button" hidden data-en="Clear">Очистить</button>
             </div>
             <div id="results" hidden>
                 <div class="bar" id="stats"></div>
@@ -39,21 +47,23 @@
                 </details>
                 <div class="bar" id="controls">
                     <label
-                        ><span>Сортировка</span>
+                        ><span data-en="Sort">Сортировка</span>
                         <select id="sort" aria-label="Сортировка">
-                            <option value="name:asc">По имени: А → Я</option>
-                            <option value="name:desc">По имени: Я → А</option>
-                            <option value="words:desc">Сначала больше слов</option>
-                            <option value="words:asc">Сначала меньше слов</option>
-                            <option value="size:desc">Сначала большие файлы</option>
-                            <option value="size:asc">Сначала маленькие файлы</option>
+                            <option value="name:asc" data-en="Name: A → Z">По имени: А → Я</option>
+                            <option value="name:desc" data-en="Name: Z → A">По имени: Я → А</option>
+                            <option value="words:desc" data-en="Most words first">Сначала больше слов</option>
+                            <option value="words:asc" data-en="Fewest words first">
+                                Сначала меньше слов
+                            </option>
+                            <option value="size:desc" data-en="Largest first">Сначала большие файлы</option>
+                            <option value="size:asc" data-en="Smallest first">Сначала маленькие файлы</option>
                         </select></label
                     >
                     <button id="expand" type="button" aria-label="Развернуть всё">
-                        <span>Развернуть всё</span>
+                        <span data-en="Expand all">Развернуть всё</span>
                     </button>
                     <button id="collapse" type="button" aria-label="Свернуть всё">
-                        <span>Свернуть всё</span>
+                        <span data-en="Collapse all">Свернуть всё</span>
                     </button>
                 </div>
                 <div id="tree"></div>
