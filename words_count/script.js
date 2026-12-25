@@ -213,14 +213,18 @@ function sizeLabel(size) {
     return `${Number(size.toFixed(2))} ${units[i]}`;
 }
 const plural = new Intl.PluralRules('ru');
-function label(node) {
+const compactWords = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+function wordLabel(words) {
+    const unit = { one: 'слово', few: 'слова', many: 'слов' }[plural.select(words)];
+    return `${words.toLocaleString('ru-RU')} ${unit}`;
+}
+function label(node, compact = false) {
     const parts = [];
     if (node.words != null) {
         const minutes = Math.ceil(node.words / (speed.validity.valid ? speed.valueAsNumber : 150));
         const hours = Math.floor(minutes / 60);
-        const unit = { one: 'слово', few: 'слова', many: 'слов' }[plural.select(node.words)];
         parts.push(
-            `${node.words.toLocaleString('ru-RU')} ${unit}`,
+            compact ? `${compactWords.format(node.words)} слов` : wordLabel(node.words),
             `${hours ? hours + ' ч ' : ''}${minutes % 60} мин`,
         );
     }
@@ -228,13 +232,15 @@ function label(node) {
     return parts.join(' · ');
 }
 const collator = new Intl.Collator('ru', { numeric: true });
-function compare(a, b) {
-    const key = byId('sort').value;
-    return (
-        Number(!!b.children) - Number(!!a.children) ||
-        (key === 'name' ? 0 : (b[key] ?? -1) - (a[key] ?? -1)) ||
-        collator.compare(a.name, b.name)
-    );
+function sortChildren(children) {
+    const [key, order] = byId('sort').value.split(':');
+    const direction = order === 'asc' ? 1 : -1;
+    children.sort((a, b) => {
+        if (!!a.children !== !!b.children) return a.children ? -1 : 1;
+        if (key === 'name') return direction * collator.compare(a.name, b.name);
+        if ((a[key] == null) !== (b[key] == null)) return a[key] == null ? 1 : -1;
+        return direction * (a[key] - b[key]) || collator.compare(a.name, b.name);
+    });
 }
 function row(node) {
     const dir = !!node.children;
@@ -242,7 +248,9 @@ function row(node) {
     const heading = dir ? document.createElement('summary') : item;
     heading.textContent = (dir ? '📁 ' : extension(node.name) === 'zip' ? '📦 ' : '📄 ') + node.name;
     const info = document.createElement('small');
-    info.textContent = ' ' + label(node);
+    const compact = node.words >= 1000;
+    info.textContent = ' ' + label(node, compact);
+    if (compact) info.title = wordLabel(node.words);
     heading.append(info);
     if (dir) {
         item.append(heading);
@@ -250,7 +258,7 @@ function row(node) {
         function populate() {
             if (item.childElementCount > 1) return;
             const children = document.createElement('div');
-            node.children.sort(compare);
+            sortChildren(node.children);
             let index = 0;
             function batch() {
                 if (!item.isConnected) return;

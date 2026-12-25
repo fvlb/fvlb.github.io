@@ -39,9 +39,12 @@
                     <label
                         >Сортировка
                         <select id="sort">
-                            <option value="name">По имени</option>
-                            <option value="words">Больше слов</option>
-                            <option value="size">Больше размер</option>
+                            <option value="name:asc">По имени: А → Я</option>
+                            <option value="name:desc">По имени: Я → А</option>
+                            <option value="words:desc">Сначала больше слов</option>
+                            <option value="words:asc">Сначала меньше слов</option>
+                            <option value="size:desc">Сначала большие файлы</option>
+                            <option value="size:asc">Сначала маленькие файлы</option>
                         </select></label
                     >
                     <button id="expand" type="button">Развернуть всё</button>
